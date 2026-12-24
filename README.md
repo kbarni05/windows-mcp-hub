@@ -31,7 +31,7 @@ A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-clic
   - Copy-paste JSON snippet formatted per client, **Copy CLI command**, **Export / Import Hub Profile**, and **Open Backups**.
 - **Standalone Executable + CI**
   - Compiles to a single ~19 MB `Windows-MCP-Hub.exe` with a custom multi-size icon — no Python required to run.
-  - Includes a GitHub Actions workflow (`.github/workflows/build.yml`) that builds `Windows-MCP-Hub.exe` automatically on push and attaches it to releases on `v*` tags.
+  - Includes a ready-to-enable GitHub Actions workflow (`docs/build-workflow.yml` — move it to `.github/workflows/build.yml` to build automatically on push/tags).
 
 ---
 
