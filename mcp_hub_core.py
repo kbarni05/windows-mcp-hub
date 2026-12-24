@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 DEFAULT_EXCLUDED_TOOLS = ["PowerShell", "Registry"]
 
@@ -298,6 +298,7 @@ class HubSettings:
     exclude_tools: List[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_TOOLS))
     language: str = "en"
     auto_sync: bool = True
+    tunnel_provider: str = "cloudflare"  # cloudflare | tailscale | ngrok
     custom_clients: List[dict] = field(default_factory=list)
 
     def ensure_defaults(self) -> None:
@@ -320,6 +321,7 @@ class HubSettings:
             "exclude_tools": self.exclude_tools,
             "language": self.language,
             "auto_sync": self.auto_sync,
+            "tunnel_provider": self.tunnel_provider,
             "custom_clients": self.custom_clients,
         }
 
@@ -397,6 +399,7 @@ def load_settings() -> HubSettings:
                 exclude_tools=list(raw.get("exclude_tools", DEFAULT_EXCLUDED_TOOLS)),
                 language=raw.get("language", "en"),
                 auto_sync=bool(raw.get("auto_sync", True)),
+                tunnel_provider=str(raw.get("tunnel_provider", "cloudflare")),
                 custom_clients=list(raw.get("custom_clients", [])),
             )
             s.ensure_defaults()
@@ -433,6 +436,7 @@ def import_profile(source: Path) -> HubSettings:
         exclude_tools=list(raw.get("exclude_tools", DEFAULT_EXCLUDED_TOOLS)),
         language=raw.get("language", "en"),
         auto_sync=bool(raw.get("auto_sync", True)),
+        tunnel_provider=str(raw.get("tunnel_provider", "cloudflare")),
         custom_clients=list(raw.get("custom_clients", [])),
     )
     s.ensure_defaults()
@@ -444,7 +448,7 @@ def build_serve_args(settings: HubSettings, force_transport: Optional[str] = Non
     transport = force_transport or settings.transport
     args = ["windows-mcp", "serve", "--transport", transport]
     if transport == "streamable-http":
-        args += ["--host", settings.host, "--port", str(settings.port)]
+        args += ["--host", settings.host, "--port", str(settings.port), "--stateless-http"]
         if settings.auth_key:
             args += ["--auth-key", settings.auth_key]
     if settings.exclude_tools:
@@ -858,6 +862,89 @@ def get_effective_summary(settings: HubSettings) -> str:
     blocked = f"Blocked: {', '.join(settings.exclude_tools)}" if settings.exclude_tools else "All tools ON"
     sync = "Auto-sync ON" if settings.auto_sync else "Manual sync"
     return f"{mode}  •  {settings.transport}  •  {sync}  •  {blocked}"
+
+
+def detect_tunnel_binary(provider: str) -> Optional[str]:
+    names = {
+        "cloudflare": ("cloudflared", [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "cloudflared" / "cloudflared.exe", Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "cloudflared" / "cloudflared.exe"]),
+        "tailscale": ("tailscale", [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe"]),
+        "ngrok": ("ngrok", [Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Links" / "ngrok.exe"]),
+    }
+    cmd_name, extras = names.get(provider, ("", []))
+    if cmd_name:
+        found = shutil.which(cmd_name)
+        if found:
+            return found
+    for c in extras:
+        if c.exists():
+            return str(c)
+    return None
+
+
+def start_tunnel_process(provider: str, port: int) -> subprocess.Popen:
+    binary = detect_tunnel_binary(provider)
+    if not binary:
+        raise FileNotFoundError(f"{provider} executable not found on this PC.")
+    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    if provider == "cloudflare":
+        cmd = [binary, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"]
+    elif provider == "tailscale":
+        cmd = [binary, "funnel", "--bg", str(port)]
+    elif provider == "ngrok":
+        cmd = [binary, "http", str(port), "--log=stdout"]
+    else:
+        raise ValueError(f"Unknown tunnel provider: {provider}")
+    return subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        creationflags=creationflags,
+    )
+
+
+def stop_tailscale_funnel(port: int) -> None:
+    ts = detect_tunnel_binary("tailscale")
+    if not ts:
+        return
+    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    try:
+        subprocess.run(
+            [ts, "funnel", "--https=443", "off"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+            check=False,
+        )
+    except Exception:
+        pass
+
+
+def install_cloudflared_winget() -> subprocess.Popen:
+    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    return subprocess.Popen(
+        [
+            "winget",
+            "install",
+            "--id",
+            "Cloudflare.cloudflared",
+            "-e",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        creationflags=creationflags,
+    )
+
+
+def extract_tunnel_url(line: str) -> Optional[str]:
+    """Extract a public HTTPS tunnel URL from cloudflared / tailscale / ngrok output."""
+    m = re.search(r"https://[a-zA-Z0-9.-]+(?:\.trycloudflare\.com|\.ts\.net|\.ngrok-free\.app|\.ngrok\.io|\.ngrok\.app)", line)
+    if m:
+        return m.group(0).rstrip("/")
+    return None
 
 
 def open_path_in_os(path: Path) -> None:

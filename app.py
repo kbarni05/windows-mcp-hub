@@ -24,9 +24,11 @@ from mcp_hub_core import (
     SECURITY_PRESETS,
     ClientTarget,
     HubSettings,
+    detect_tunnel_binary,
     detect_uvx,
     detect_windows_mcp_cached,
     export_profile,
+    extract_tunnel_url,
     generate_cli_command,
     generate_snippet_json,
     get_active_window_title,
@@ -35,6 +37,7 @@ from mcp_hub_core import (
     get_effective_summary,
     get_monitors_summary,
     import_profile,
+    install_cloudflared_winget,
     install_to_client,
     install_uv_windows,
     is_client_configured,
@@ -45,7 +48,9 @@ from mcp_hub_core import (
     run_warm_cache,
     save_settings,
     start_http_server,
+    start_tunnel_process,
     stop_process_tree,
+    stop_tailscale_funnel,
 )
 
 APP_NAME = "Windows-MCP Hub"
@@ -183,6 +188,8 @@ class WindowsMcpHubApp(ctk.CTk):
         self.settings: HubSettings = load_settings()
         self.clients: List[ClientTarget] = get_client_targets(self.settings)
         self.server_proc: Optional[subprocess.Popen] = None
+        self.tunnel_proc: Optional[subprocess.Popen] = None
+        self.tunnel_url: str = ""
         self.log_queue: "queue.Queue[str]" = queue.Queue()
         self._preview_ctk_img: Optional[ctk.CTkImage] = None
         self._sync_job: Optional[str] = None
@@ -227,6 +234,7 @@ class WindowsMcpHubApp(ctk.CTk):
         nav_items = [
             ("dashboard", "Dashboard & Preview"),
             ("clients", "AI Clients"),
+            ("webai", "Web AI Bridge"),
             ("server", "Server & Logs"),
             ("safety", "Safety & Tools"),
             ("snippet", "Config & Profiles"),
@@ -288,6 +296,7 @@ class WindowsMcpHubApp(ctk.CTk):
 
         self._pages["dashboard"] = self._build_dashboard_page()
         self._pages["clients"] = self._build_clients_page()
+        self._pages["webai"] = self._build_webai_page()
         self._pages["server"] = self._build_server_page()
         self._pages["safety"] = self._build_safety_page()
         self._pages["snippet"] = self._build_snippet_page()
@@ -306,6 +315,8 @@ class WindowsMcpHubApp(ctk.CTk):
             self._update_snippet()
         elif key == "dashboard":
             self._refresh_dashboard_cards()
+        elif key == "webai":
+            self._refresh_tunnel_status()
 
     # ------------------------------------------------------------------ Dashboard Page
     def _build_dashboard_page(self) -> ctk.CTkFrame:
@@ -462,7 +473,16 @@ class WindowsMcpHubApp(ctk.CTk):
             hover_color=SUCCESS_HOVER,
             command=self._toggle_server,
         )
-        self.dash_btn_server.pack(fill="x", padx=16, pady=(0, 14))
+        self.dash_btn_server.pack(fill="x", padx=16, pady=(0, 8))
+
+        ctk.CTkButton(
+            qa_card,
+            text="Connect to Web AI (HTTPS Bridge)",
+            height=34,
+            fg_color="#7C3AED",
+            hover_color="#6D28D9",
+            command=lambda: self._show_page("webai"),
+        ).pack(fill="x", padx=16, pady=(0, 14))
 
         disp_card = ctk.CTkFrame(right, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
         disp_card.grid(row=1, column=0, sticky="nsew")
@@ -614,6 +634,115 @@ class WindowsMcpHubApp(ctk.CTk):
                 ctk.CTkButton(btns, text="✕", width=32, height=30, fg_color=CARD_ALT, hover_color=DANGER_HOVER, command=lambda c=client: self._on_delete_custom_client(c)).pack(side="left", padx=3)
 
         self._refresh_clients()
+
+    # ------------------------------------------------------------------ Web AI Bridge Page
+    def _build_webai_page(self) -> ctk.CTkFrame:
+        page = ctk.CTkFrame(self.content, fg_color="transparent")
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(3, weight=1)
+
+        ctk.CTkLabel(page, text="Web AI Bridge (HTTPS Tunnel)", font=ctk.CTkFont(size=24, weight="bold"), text_color=TEXT).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            page,
+            text="Expose Windows-MCP over a temporary HTTPS URL with mandatory Bearer Auth so ChatGPT, Claude.ai, or any web AI can connect.",
+            font=ctk.CTkFont(size=12),
+            text_color=MUTED,
+            wraplength=760,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 12))
+
+        ctrl = ctk.CTkFrame(page, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
+        ctrl.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        ctrl.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(ctrl, text="Tunnel provider:", text_color=MUTED).grid(row=0, column=0, padx=(16, 8), pady=(14, 8), sticky="w")
+        self.tunnel_provider_menu = ctk.CTkOptionMenu(
+            ctrl,
+            values=["cloudflare", "tailscale", "ngrok"],
+            width=160,
+            command=self._on_tunnel_provider_change,
+        )
+        self.tunnel_provider_menu.set(self.settings.tunnel_provider)
+        self.tunnel_provider_menu.grid(row=0, column=1, pady=(14, 8), sticky="w")
+
+        self.tunnel_bin_badge = ctk.CTkLabel(ctrl, text="Checking...", font=ctk.CTkFont(size=12, weight="bold"), text_color=WARNING)
+        self.tunnel_bin_badge.grid(row=0, column=2, padx=12, pady=(14, 8), sticky="e")
+
+        self.btn_install_cf = ctk.CTkButton(
+            ctrl,
+            text="Install cloudflared",
+            width=136,
+            height=28,
+            fg_color=CARD_ALT,
+            hover_color=BORDER,
+            command=self._on_install_cloudflared,
+        )
+        self.btn_install_cf.grid(row=0, column=3, padx=(0, 16), pady=(14, 8), sticky="e")
+
+        url_row = ctk.CTkFrame(ctrl, fg_color="transparent")
+        url_row.grid(row=1, column=0, columnspan=4, sticky="ew", padx=16, pady=(4, 10))
+        url_row.grid_columnconfigure(0, weight=1)
+
+        self.tunnel_url_entry = ctk.CTkEntry(url_row, placeholder_text="Public HTTPS URL will appear here when started...", font=ctk.CTkFont(family="Consolas", size=12))
+        self.tunnel_url_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        ctk.CTkButton(url_row, text="Copy URL", width=92, height=30, fg_color=ACCENT, hover_color=ACCENT_HOVER, command=self._on_copy_tunnel_url).grid(row=0, column=1, padx=(0, 6))
+        ctk.CTkButton(url_row, text="Copy Auth Header", width=130, height=30, fg_color=CARD_ALT, hover_color=BORDER, command=self._on_copy_auth_header).grid(row=0, column=2)
+
+        actions = ctk.CTkFrame(ctrl, fg_color="transparent")
+        actions.grid(row=2, column=0, columnspan=4, sticky="ew", padx=16, pady=(0, 14))
+
+        self.btn_start_tunnel = ctk.CTkButton(
+            actions,
+            text="Start Web AI Bridge",
+            height=36,
+            fg_color="#7C3AED",
+            hover_color="#6D28D9",
+            command=self._on_start_tunnel,
+        )
+        self.btn_start_tunnel.pack(side="left", padx=(0, 8))
+
+        self.btn_stop_tunnel = ctk.CTkButton(
+            actions,
+            text="Stop Bridge",
+            height=36,
+            width=110,
+            fg_color=DANGER,
+            hover_color=DANGER_HOVER,
+            state="disabled",
+            command=self._on_stop_tunnel,
+        )
+        self.btn_stop_tunnel.pack(side="left", padx=(0, 14))
+
+        self.tunnel_state_lbl = ctk.CTkLabel(actions, text="Offline", font=ctk.CTkFont(size=12, weight="bold"), text_color=MUTED)
+        self.tunnel_state_lbl.pack(side="left")
+
+        guide = ctk.CTkFrame(page, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
+        guide.grid(row=3, column=0, sticky="nsew")
+        guide.grid_rowconfigure(1, weight=1)
+        guide.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(guide, text="How to connect a web AI", font=ctk.CTkFont(size=15, weight="bold"), text_color=TEXT).grid(row=0, column=0, sticky="w", padx=16, pady=(14, 6))
+
+        guide_text = (
+            "1. Pick a provider:\n"
+            "   • cloudflare — FREE, no account needed, instant https://*.trycloudflare.com/mcp URL (best for quick use).\n"
+            "   • tailscale  — Uses your installed Tailscale Funnel for a stable https://*.ts.net/mcp URL.\n"
+            "   • ngrok      — Uses ngrok if you already have it configured.\n\n"
+            "2. Click 'Start Web AI Bridge'. It auto-starts the local HTTP server (--stateless-http) with Bearer auth.\n\n"
+            "3. Paste the Public URL into your web AI:\n"
+            "   • Claude.ai (Web): Settings → Connectors → Add custom connector → paste URL.\n"
+            "   • ChatGPT (Web):   Settings → Apps & Connectors → Developer mode → Create → paste URL.\n"
+            "   • Remote MCP apps: Use the URL + click 'Copy Auth Header' for Bearer authentication.\n\n"
+            "Safety reminder:\n"
+            "   • Keep PowerShell & Registry disabled (Balanced / Visual Only preset) when exposing to web AIs.\n"
+            "   • Closing Windows-MCP Hub automatically stops the tunnel and local HTTP server."
+        )
+        gt = ctk.CTkTextbox(guide, font=ctk.CTkFont(family="Consolas", size=12), fg_color="#0B0E13", text_color="#E5E7EB", corner_radius=8)
+        gt.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        gt.insert("1.0", guide_text)
+        gt.configure(state="disabled")
+
+        return page
 
     # ------------------------------------------------------------------ Server Page
     def _build_server_page(self) -> ctk.CTkFrame:
@@ -951,6 +1080,14 @@ class WindowsMcpHubApp(ctk.CTk):
             self.btn_start_server.configure(state="normal")
             self.btn_stop_server.configure(state="disabled")
             self._refresh_dashboard_cards()
+        if self.tunnel_proc and self.tunnel_proc.poll() is not None:
+            code = self.tunnel_proc.returncode
+            self.tunnel_proc = None
+            if self.settings.tunnel_provider != "tailscale":
+                self._append_log(f"\n[tunnel exited with code {code}]\n")
+                self.tunnel_state_lbl.configure(text="Offline", text_color=MUTED)
+                self.btn_start_tunnel.configure(state="normal")
+                self.btn_stop_tunnel.configure(state="disabled")
         self.after(200, self._poll_logs)
 
     # ------------------------------------------------------------------ Actions
@@ -1311,7 +1448,116 @@ class WindowsMcpHubApp(ctk.CTk):
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"Failed to import profile:\n{exc}")
 
+    # ------------------------------------------------------------------ Web AI Bridge Actions
+    def _refresh_tunnel_status(self) -> None:
+        prov = self.tunnel_provider_menu.get()
+        binary = detect_tunnel_binary(prov)
+        if binary:
+            self.tunnel_bin_badge.configure(text=f"{prov}: Ready", text_color=SUCCESS)
+        else:
+            self.tunnel_bin_badge.configure(text=f"{prov}: Not installed", text_color=WARNING)
+
+    def _on_tunnel_provider_change(self, value: str) -> None:
+        self.settings.tunnel_provider = value
+        save_settings(self.settings)
+        self._refresh_tunnel_status()
+
+    def _on_install_cloudflared(self) -> None:
+        def worker() -> None:
+            self.log_queue.put("\n--- Installing Cloudflare.cloudflared via winget ---\n")
+            proc = install_cloudflared_winget()
+            if proc.stdout:
+                for line in proc.stdout:
+                    self.log_queue.put(line)
+            proc.wait()
+            self.log_queue.put(f"--- Finished ({proc.returncode}) ---\n")
+            self.after(0, self._refresh_tunnel_status)
+
+        self._show_page("server")
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_start_tunnel(self) -> None:
+        prov = self.tunnel_provider_menu.get()
+        if not detect_tunnel_binary(prov):
+            messagebox.showwarning(
+                APP_NAME,
+                f"{prov} is not installed.\n\nTip: Switch to 'cloudflare' and click 'Install cloudflared' (free, no account needed), or use 'tailscale'.",
+            )
+            return
+
+        # Mandatory Bearer auth key so the PC is never exposed unauthenticated
+        self._sync_server_fields()
+        if not self.settings.auth_key:
+            self._on_regen_key()
+
+        # Ensure local HTTP server is running first
+        if self.server_proc is None or self.server_proc.poll() is not None:
+            self._on_start_server()
+
+        try:
+            self.tunnel_proc = start_tunnel_process(prov, self.settings.port)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Failed to start {prov} tunnel:\n{exc}")
+            return
+
+        self.tunnel_url = ""
+        self.tunnel_url_entry.delete(0, "end")
+        self.tunnel_state_lbl.configure(text=f"Connecting via {prov}...", text_color=WARNING)
+        self.btn_start_tunnel.configure(state="disabled")
+        self.btn_stop_tunnel.configure(state="normal")
+        self._append_log(f"\n--- Starting Web AI Bridge ({prov} → 127.0.0.1:{self.settings.port}) ---\n")
+
+        def reader(proc: subprocess.Popen) -> None:
+            if proc.stdout:
+                for line in proc.stdout:
+                    self.log_queue.put(line)
+                    url = extract_tunnel_url(line)
+                    if url and not self.tunnel_url:
+                        full = f"{url}/mcp"
+                        self.tunnel_url = full
+
+                        def apply_url(u=full) -> None:
+                            self.tunnel_url_entry.delete(0, "end")
+                            self.tunnel_url_entry.insert(0, u)
+                            self.tunnel_state_lbl.configure(text="LIVE (HTTPS)", text_color=SUCCESS)
+                            self._set_status(f"Web AI Bridge live: {u}", SUCCESS)
+
+                        self.after(0, apply_url)
+
+        threading.Thread(target=reader, args=(self.tunnel_proc,), daemon=True).start()
+
+    def _on_stop_tunnel(self) -> None:
+        prov = self.tunnel_provider_menu.get()
+        if prov == "tailscale":
+            stop_tailscale_funnel(self.settings.port)
+        if self.tunnel_proc is not None and self.tunnel_proc.poll() is None:
+            stop_process_tree(self.tunnel_proc)
+        self.tunnel_proc = None
+        self.tunnel_url = ""
+        self.tunnel_state_lbl.configure(text="Offline", text_color=MUTED)
+        self.btn_start_tunnel.configure(state="normal")
+        self.btn_stop_tunnel.configure(state="disabled")
+        self._append_log("\n--- Web AI Bridge stopped ---\n")
+
+    def _on_copy_tunnel_url(self) -> None:
+        url = self.tunnel_url_entry.get().strip()
+        if not url:
+            self._set_status("Start the Web AI Bridge first to get a public URL.", WARNING)
+            return
+        self.clipboard_clear()
+        self.clipboard_append(url)
+        self._set_status(f"Copied {url}", SUCCESS)
+
+    def _on_copy_auth_header(self) -> None:
+        self._sync_server_fields()
+        header = f"Authorization: Bearer {self.settings.auth_key}"
+        self.clipboard_clear()
+        self.clipboard_append(header)
+        self._set_status("Copied Bearer Authorization header.", SUCCESS)
+
     def _on_close(self) -> None:
+        if self.tunnel_proc is not None and self.tunnel_proc.poll() is None:
+            stop_process_tree(self.tunnel_proc)
         if self.server_proc is not None and self.server_proc.poll() is None:
             stop_process_tree(self.server_proc)
         self.destroy()

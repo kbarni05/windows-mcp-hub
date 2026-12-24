@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.3.0-10B981)
+![Version](https://img.shields.io/badge/version-2.4.0-10B981)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-click installer** for [`windows-mcp`](https://github.com/CursorTouch/Windows-MCP) — making it effortless to give AI desktop and CLI agents visual + mouse/keyboard control on Windows.
@@ -27,6 +27,9 @@ A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-clic
     - **Full Power** — all tools enabled.
   - **Seamless Auto-Sync (ON by default):** every preset, tool, transport, or `--control` change is automatically debounced (350ms) and synced across all configured JSON/TOML/YAML clients (with `.bak` backups) — and auto-restarts the local HTTP server if running.
   - **Live Mode Banner** on the Dashboard showing active flags at a glance (`Fluent (--no-control) • stdio • Auto-sync ON • Blocked: ...`).
+- **Web AI Bridge (HTTPS Tunnel for ChatGPT / Claude.ai / Web AIs)**
+  - One-click HTTPS tunnel via **Cloudflare Quick Tunnel** *(free, no account needed, built-in `winget` installer)*, **Tailscale Funnel**, or **ngrok**.
+  - Auto-starts the local HTTP server (`--stateless-http`) with **mandatory Bearer authentication**, displays the live `https://.../mcp` URL, and cleanly shuts everything down on exit.
 - **Local HTTP Server, Autostart & Logs**
   - Switch between `stdio` and `streamable-http` (with auto-generated Bearer auth key).
   - Start/stop the local HTTP server directly from the GUI with live console output, clean process-tree shutdown, **Copy URL**, **Copy curl**, **Save/Clear Logs**, and Windows login task install/uninstall.
