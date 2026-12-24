@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.0.0-10B981)
+![Version](https://img.shields.io/badge/version-2.1.0-10B981)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-click installer** for [`windows-mcp`](https://github.com/CursorTouch/Windows-MCP) — making it effortless to give AI desktop and CLI agents visual + mouse/keyboard control on Windows.
@@ -14,9 +14,11 @@ A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-clic
 - **Dashboard & Visual Agent Preview**
   - Live KPI cards: configured AI clients, `windows-mcp` runtime cache status, active security profile, and HTTP server state.
   - **Snap Now / Snap (3s)** desktop screenshot preview showing the exact view AI agents receive, plus active window title and multi-monitor display inventory.
-- **One-Click AI Client Setup (9 Built-in + Custom)**
-  - Built-in support for **Antigravity**, **Claude Desktop**, **Cursor**, **VS Code**, **Windsurf**, **Gemini CLI**, **OpenCode**, **LM Studio**, and **Zed Editor**.
-  - **Add Custom Client** dialog for any other MCP-compatible agent.
+- **One-Click AI Client & Harness Setup (19 Built-in + Custom)**
+  - Supports **JSON, TOML & YAML** configs out of the box with search + **Detected only** filter:
+    - **Desktop & IDE Harnesses:** **Antigravity**, **T3 Code**, **Claude Desktop**, **Cursor**, **VS Code**, **Cline**, **Roo Code**, **Windsurf**, **Kiro**, **Trae**, **Goose**, **OpenCode**, **LM Studio**, **Zed Editor**
+    - **Agent / CLI Harnesses:** **Codex CLI** *(TOML)*, **Hermes Agent** *(YAML)*, **Claude Code**, **Gemini CLI**, **Factory Droid**
+  - **Add Custom Client** dialog (`standard`, `vscode`, `opencode`, `toml`, `yaml`) for any other MCP-compatible agent.
   - **Install All Detected** / **Remove All** bulk actions, **Open Config**, and automatic `.bak` backups before every config edit (`~/.windows-mcp-hub/backups`).
 - **Safety Presets & Per-Tool Permissions**
   - One-click presets:

@@ -24,7 +24,7 @@ if (-not $uv) {
 }
 
 Write-Host "[1/4] Creating virtual environment & installing dependencies..." -ForegroundColor Cyan
-& $uv venv .venv --python 3.13 --allow-existing
+& $uv venv .venv --allow-existing
 & $uv pip install --python .venv\Scripts\python.exe customtkinter pillow pyinstaller
 
 Write-Host "[2/4] Generating multi-size app icon..." -ForegroundColor Cyan

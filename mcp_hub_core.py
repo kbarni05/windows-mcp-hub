@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 
 DEFAULT_EXCLUDED_TOOLS = ["PowerShell", "Registry"]
 
@@ -98,7 +98,7 @@ class ClientTarget:
     config_path: Path
     description: str
     root_key: str = "mcpServers"
-    format: str = "standard"  # "standard" | "vscode" | "opencode"
+    format: str = "standard"  # "standard" | "vscode" | "opencode" | "toml" | "yaml"
     detect_paths: List[Path] = field(default_factory=list)
     is_custom: bool = False
 
@@ -125,6 +125,14 @@ class ClientTarget:
         }
 
 
+def _detect_hermes_config() -> Path:
+    localappdata = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    win_cfg = localappdata / "hermes" / "config.yaml"
+    if win_cfg.exists() or win_cfg.parent.exists():
+        return win_cfg
+    return Path.home() / ".hermes" / "config.yaml"
+
+
 def get_builtin_clients() -> List[ClientTarget]:
     home = Path.home()
     appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
@@ -137,6 +145,38 @@ def get_builtin_clients() -> List[ClientTarget]:
             config_path=home / ".gemini" / "config" / "mcp_config.json",
             description="Google Antigravity global MCP configuration",
             detect_paths=[home / ".gemini" / "antigravity"],
+        ),
+        ClientTarget(
+            id="t3code",
+            name="T3 Code",
+            config_path=home / ".t3" / "userdata" / "settings.json",
+            description="T3 Code global MCP servers (shared across providers)",
+            detect_paths=[home / ".t3", localappdata / "Programs" / "t3code"],
+        ),
+        ClientTarget(
+            id="codex",
+            name="Codex CLI",
+            config_path=home / ".codex" / "config.toml",
+            description="OpenAI Codex CLI & desktop app (TOML config)",
+            root_key="mcp_servers",
+            format="toml",
+            detect_paths=[home / ".codex"],
+        ),
+        ClientTarget(
+            id="hermes",
+            name="Hermes Agent",
+            config_path=_detect_hermes_config(),
+            description="Hermes Agent desktop/CLI (YAML mcp_servers)",
+            root_key="mcp_servers",
+            format="yaml",
+            detect_paths=[localappdata / "hermes", home / ".hermes"],
+        ),
+        ClientTarget(
+            id="claude-code",
+            name="Claude Code",
+            config_path=home / ".claude.json",
+            description="Anthropic Claude Code CLI global MCP config",
+            detect_paths=[home / ".claude", home / ".claude.json"],
         ),
         ClientTarget(
             id="claude-desktop",
@@ -162,6 +202,20 @@ def get_builtin_clients() -> List[ClientTarget]:
             detect_paths=[appdata / "Code", localappdata / "Programs" / "Microsoft VS Code"],
         ),
         ClientTarget(
+            id="cline",
+            name="Cline",
+            config_path=appdata / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev" / "settings" / "cline_mcp_settings.json",
+            description="Cline VS Code extension MCP settings",
+            detect_paths=[appdata / "Code" / "User" / "globalStorage" / "saoudrizwan.claude-dev"],
+        ),
+        ClientTarget(
+            id="roo-code",
+            name="Roo Code",
+            config_path=appdata / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline" / "settings" / "mcp_settings.json",
+            description="Roo Code VS Code extension MCP settings",
+            detect_paths=[appdata / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"],
+        ),
+        ClientTarget(
             id="windsurf",
             name="Windsurf",
             config_path=home / ".codeium" / "windsurf" / "mcp_config.json",
@@ -183,6 +237,34 @@ def get_builtin_clients() -> List[ClientTarget]:
             root_key="mcp",
             format="opencode",
             detect_paths=[localappdata / "Programs" / "ai.opencode.desktop", home / ".config" / "opencode"],
+        ),
+        ClientTarget(
+            id="kiro",
+            name="Kiro",
+            config_path=home / ".kiro" / "settings" / "mcp.json",
+            description="Kiro AI IDE / CLI user MCP config",
+            detect_paths=[home / ".kiro", localappdata / "Programs" / "Kiro"],
+        ),
+        ClientTarget(
+            id="factory-droid",
+            name="Factory Droid",
+            config_path=home / ".factory" / "mcp.json",
+            description="Factory Droid coding agent global MCP config",
+            detect_paths=[home / ".factory"],
+        ),
+        ClientTarget(
+            id="trae",
+            name="Trae",
+            config_path=appdata / "Trae" / "User" / "mcp.json",
+            description="Trae IDE user MCP config",
+            detect_paths=[appdata / "Trae", localappdata / "Programs" / "Trae"],
+        ),
+        ClientTarget(
+            id="goose",
+            name="Goose",
+            config_path=appdata / "Goose" / "config.json",
+            description="Block Goose Desktop MCP config",
+            detect_paths=[appdata / "Goose", home / ".config" / "goose"],
         ),
         ClientTarget(
             id="lm-studio",
@@ -402,7 +484,103 @@ def build_server_entry(client: ClientTarget, settings: HubSettings) -> dict:
     return {"command": command, "args": args}
 
 
+import re
+
+def _toml_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _build_toml_block(client: ClientTarget, settings: HubSettings) -> str:
+    section = f"{client.root_key}.windows-mcp"
+    if settings.transport == "streamable-http":
+        url = f"http://{settings.host}:{settings.port}/mcp"
+        lines = [f"[{section}]", f'url = "{_toml_escape(url)}"']
+        if settings.auth_key:
+            lines.append(f'http_headers = {{ Authorization = "Bearer {_toml_escape(settings.auth_key)}" }}')
+        return "\n".join(lines) + "\n"
+
+    cmd = _toml_escape(settings.uvx_path or "uvx")
+    args = ", ".join(f'"{_toml_escape(a)}"' for a in build_serve_args(settings))
+    return f'[{section}]\ncommand = "{cmd}"\nargs = [{args}]\n'
+
+
+def _strip_toml_section(text: str, section_prefix: str) -> str:
+    lines = text.splitlines(keepends=True)
+    out: List[str] = []
+    skip = False
+    header_re = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    for line in lines:
+        m = header_re.match(line)
+        if m:
+            hdr = m.group(1).strip()
+            if hdr == section_prefix or hdr.startswith(section_prefix + "."):
+                skip = True
+                continue
+            skip = False
+        if not skip:
+            out.append(line)
+    return "".join(out).rstrip() + ("\n" if out else "")
+
+
+def _build_yaml_entry(settings: HubSettings) -> str:
+    if settings.transport == "streamable-http":
+        url = f"http://{settings.host}:{settings.port}/mcp"
+        lines = ["  windows-mcp:", f'    url: "{_toml_escape(url)}"']
+        if settings.auth_key:
+            lines.append("    headers:")
+            lines.append(f'      Authorization: "Bearer {_toml_escape(settings.auth_key)}"')
+        return "\n".join(lines) + "\n"
+
+    cmd = _toml_escape(settings.uvx_path or "uvx")
+    args = ", ".join(f'"{_toml_escape(a)}"' for a in build_serve_args(settings))
+    return f'  windows-mcp:\n    command: "{cmd}"\n    args: [{args}]\n'
+
+
+def _strip_yaml_mcp_entry(text: str, root_key: str, entry_name: str = "windows-mcp") -> str:
+    lines = text.splitlines(keepends=True)
+    out: List[str] = []
+    in_root = False
+    skip_entry = False
+    for line in lines:
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if indent == 0 and stripped.strip() and not stripped.startswith("#"):
+            in_root = stripped.startswith(f"{root_key}:")
+            skip_entry = False
+            out.append(line)
+            continue
+        if in_root:
+            if indent == 2 and stripped.startswith(f"{entry_name}:"):
+                skip_entry = True
+                continue
+            if skip_entry:
+                if indent > 2 or not stripped.strip():
+                    if not stripped.strip():
+                        skip_entry = False
+                        out.append(line)
+                    continue
+                skip_entry = False
+        out.append(line)
+    return "".join(out)
+
+
+def _upsert_yaml_mcp_entry(text: str, root_key: str, entry_block: str) -> str:
+    cleaned = _strip_yaml_mcp_entry(text, root_key)
+    root_re = re.compile(rf"^{re.escape(root_key)}:\s*(\{{\s*\}})?\s*$", re.MULTILINE)
+    m = root_re.search(cleaned)
+    if m:
+        start, end = m.span()
+        replacement = f"{root_key}:\n{entry_block.rstrip()}"
+        return cleaned[:start] + replacement + cleaned[end:]
+    suffix = "\n\n" if cleaned.strip() else ""
+    return f"{cleaned.rstrip()}{suffix}{root_key}:\n{entry_block}"
+
+
 def generate_snippet_json(client: ClientTarget, settings: HubSettings) -> str:
+    if client.format == "toml":
+        return _build_toml_block(client, settings).strip()
+    if client.format == "yaml":
+        return f"{client.root_key}:\n{_build_yaml_entry(settings).rstrip()}"
     payload = {client.root_key: {"windows-mcp": build_server_entry(client, settings)}}
     return json.dumps(payload, indent=2)
 
@@ -444,6 +622,14 @@ def _read_json_file(path: Path) -> dict:
 
 def is_client_configured(client: ClientTarget) -> bool:
     try:
+        if not client.config_path.exists():
+            return False
+        if client.format == "toml":
+            text = client.config_path.read_text(encoding="utf-8-sig")
+            return bool(re.search(rf"^\s*\[{re.escape(client.root_key)}\.windows-mcp\]\s*$", text, re.MULTILINE))
+        if client.format == "yaml":
+            text = client.config_path.read_text(encoding="utf-8-sig")
+            return bool(re.search(rf"^{re.escape(client.root_key)}:\s*$.*?^\s{{2}}windows-mcp:\s*$", text, re.MULTILINE | re.DOTALL))
         data = _read_json_file(client.config_path)
         section = data.get(client.root_key, {})
         return isinstance(section, dict) and "windows-mcp" in section
@@ -453,6 +639,20 @@ def is_client_configured(client: ClientTarget) -> bool:
 
 def get_client_transport(client: ClientTarget) -> Optional[str]:
     try:
+        if not client.config_path.exists():
+            return None
+        if client.format == "toml":
+            text = client.config_path.read_text(encoding="utf-8-sig")
+            m = re.search(rf"^\s*\[{re.escape(client.root_key)}\.windows-mcp\]\s*\n(.*?)(?=^\s*\[|\Z)", text, re.MULTILINE | re.DOTALL)
+            if not m:
+                return None
+            return "http" if re.search(r"^\s*url\s*=", m.group(1), re.MULTILINE) else "stdio"
+        if client.format == "yaml":
+            text = client.config_path.read_text(encoding="utf-8-sig")
+            m = re.search(rf"^\s{{2}}windows-mcp:\s*\n(.*?)(?=^\s{{0,2}}\S|\Z)", text, re.MULTILINE | re.DOTALL)
+            if not m:
+                return None
+            return "http" if re.search(r"^\s+url:", m.group(1), re.MULTILINE) else "stdio"
         data = _read_json_file(client.config_path)
         section = data.get(client.root_key, {})
         entry = section.get("windows-mcp") if isinstance(section, dict) else None
@@ -467,6 +667,22 @@ def get_client_transport(client: ClientTarget) -> Optional[str]:
 
 def install_to_client(client: ClientTarget, settings: HubSettings) -> Tuple[bool, str]:
     try:
+        client.config_path.parent.mkdir(parents=True, exist_ok=True)
+        if client.format == "toml":
+            existing = client.config_path.read_text(encoding="utf-8-sig") if client.config_path.exists() else ""
+            _backup_file(client.config_path, client.id)
+            cleaned = _strip_toml_section(existing, f"{client.root_key}.windows-mcp")
+            block = _build_toml_block(client, settings)
+            sep = "\n" if cleaned.strip() else ""
+            client.config_path.write_text(f"{cleaned}{sep}{block}", encoding="utf-8")
+            return True, f"Configured windows-mcp in {client.name} (TOML)."
+        if client.format == "yaml":
+            existing = client.config_path.read_text(encoding="utf-8-sig") if client.config_path.exists() else ""
+            _backup_file(client.config_path, client.id)
+            updated = _upsert_yaml_mcp_entry(existing, client.root_key, _build_yaml_entry(settings))
+            client.config_path.write_text(updated, encoding="utf-8")
+            return True, f"Configured windows-mcp in {client.name} (YAML)."
+
         data = _read_json_file(client.config_path)
         _backup_file(client.config_path, client.id)
         section = data.get(client.root_key)
@@ -475,7 +691,6 @@ def install_to_client(client: ClientTarget, settings: HubSettings) -> Tuple[bool
             data[client.root_key] = section
 
         section["windows-mcp"] = build_server_entry(client, settings)
-        client.config_path.parent.mkdir(parents=True, exist_ok=True)
         client.config_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         return True, f"Configured windows-mcp in {client.name}."
     except Exception as exc:
@@ -486,6 +701,22 @@ def remove_from_client(client: ClientTarget) -> Tuple[bool, str]:
     try:
         if not client.config_path.exists():
             return True, f"{client.name} has no config file."
+        if client.format == "toml":
+            existing = client.config_path.read_text(encoding="utf-8-sig")
+            cleaned = _strip_toml_section(existing, f"{client.root_key}.windows-mcp")
+            if cleaned != existing:
+                _backup_file(client.config_path, client.id)
+                client.config_path.write_text(cleaned, encoding="utf-8")
+                return True, f"Removed windows-mcp from {client.name}."
+            return True, f"windows-mcp was not present in {client.name}."
+        if client.format == "yaml":
+            existing = client.config_path.read_text(encoding="utf-8-sig")
+            cleaned = _strip_yaml_mcp_entry(existing, client.root_key)
+            if cleaned != existing:
+                _backup_file(client.config_path, client.id)
+                client.config_path.write_text(cleaned, encoding="utf-8")
+                return True, f"Removed windows-mcp from {client.name}."
+            return True, f"windows-mcp was not present in {client.name}."
         data = _read_json_file(client.config_path)
         section = data.get(client.root_key)
         if isinstance(section, dict) and "windows-mcp" in section:

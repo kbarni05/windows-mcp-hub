@@ -118,7 +118,7 @@ class AddCustomClientDialog(ctk.CTkToplevel):
         self.root_entry.insert(0, "mcpServers")
         self.root_entry.grid(row=1, column=0, sticky="ew", pady=(2, 0))
 
-        self.fmt_menu = ctk.CTkOptionMenu(row2, values=["standard", "vscode", "opencode"])
+        self.fmt_menu = ctk.CTkOptionMenu(row2, values=["standard", "vscode", "opencode", "toml", "yaml"])
         self.fmt_menu.set("standard")
         self.fmt_menu.grid(row=1, column=1, sticky="ew", padx=(10, 0), pady=(2, 0))
 
@@ -473,17 +473,17 @@ class WindowsMcpHubApp(ctk.CTk):
     # ------------------------------------------------------------------ Clients Page
     def _build_clients_page(self) -> ctk.CTkFrame:
         page = ctk.CTkFrame(self.content, fg_color="transparent")
-        page.grid_rowconfigure(1, weight=1)
+        page.grid_rowconfigure(2, weight=1)
         page.grid_columnconfigure(0, weight=1)
 
         header = ctk.CTkFrame(page, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         header.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(header, text="AI Clients", font=ctk.CTkFont(size=24, weight="bold"), text_color=TEXT).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(header, text="AI Clients & Harnesses", font=ctk.CTkFont(size=24, weight="bold"), text_color=TEXT).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             header,
-            text="Automatic .bak backups are saved before any config edit. Restart the AI app after installing.",
+            text="19 built-in harnesses (JSON, TOML & YAML) with automatic .bak backups before any edit.",
             font=ctk.CTkFont(size=12),
             text_color=MUTED,
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
@@ -510,14 +510,32 @@ class WindowsMcpHubApp(ctk.CTk):
             command=self._on_add_custom_client,
         ).pack(side="left")
 
+        filter_row = ctk.CTkFrame(page, fg_color="transparent")
+        filter_row.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        self.client_search_entry = ctk.CTkEntry(
+            filter_row,
+            placeholder_text="Search harnesses (e.g. T3 Code, Codex, Hermes, Cline, Cursor)...",
+            height=32,
+        )
+        self.client_search_entry.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        self.client_search_entry.bind("<KeyRelease>", lambda _: self._render_client_cards())
+
+        self.detected_only_var = ctk.BooleanVar(value=False)
+        ctk.CTkSwitch(
+            filter_row,
+            text="Detected only",
+            variable=self.detected_only_var,
+            command=self._render_client_cards,
+        ).pack(side="right")
+
         self.clients_scroll = ctk.CTkScrollableFrame(page, fg_color="transparent")
-        self.clients_scroll.grid(row=1, column=0, sticky="nsew")
+        self.clients_scroll.grid(row=2, column=0, sticky="nsew")
         self.clients_scroll.grid_columnconfigure(0, weight=1)
 
         self._render_client_cards()
 
         footer = ctk.CTkFrame(page, fg_color="transparent")
-        footer.grid(row=2, column=0, sticky="ew", pady=(10, 0))
+        footer.grid(row=3, column=0, sticky="ew", pady=(10, 0))
 
         self.status_bar = ctk.CTkLabel(footer, text="Ready.", font=ctk.CTkFont(size=12), text_color=MUTED)
         self.status_bar.pack(side="left")
@@ -534,7 +552,21 @@ class WindowsMcpHubApp(ctk.CTk):
         self._client_status_labels.clear()
         self.clients = get_client_targets(self.settings)
 
-        for idx, client in enumerate(self.clients):
+        query = self.client_search_entry.get().strip().lower() if hasattr(self, "client_search_entry") else ""
+        detected_only = bool(self.detected_only_var.get()) if hasattr(self, "detected_only_var") else False
+
+        visible = []
+        for c in self.clients:
+            if query and query not in c.name.lower() and query not in c.description.lower() and query not in c.id.lower():
+                continue
+            if detected_only and not (c.is_app_likely_installed() or is_client_configured(c)):
+                continue
+            visible.append(c)
+
+        # Put configured & detected harnesses first for easy access
+        visible.sort(key=lambda c: (0 if is_client_configured(c) else (1 if c.is_app_likely_installed() else 2), c.name.lower()))
+
+        for idx, client in enumerate(visible):
             card = ctk.CTkFrame(self.clients_scroll, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
             card.grid(row=idx, column=0, sticky="ew", pady=5)
             card.grid_columnconfigure(0, weight=1)
@@ -548,6 +580,8 @@ class WindowsMcpHubApp(ctk.CTk):
             ctk.CTkLabel(title_row, text=client.name, font=ctk.CTkFont(size=15, weight="bold"), text_color=TEXT).pack(side="left")
             if client.is_custom:
                 ctk.CTkLabel(title_row, text="CUSTOM", font=ctk.CTkFont(size=9, weight="bold"), text_color=ACCENT).pack(side="left", padx=(8, 0))
+            elif client.format in ("toml", "yaml"):
+                ctk.CTkLabel(title_row, text=client.format.upper(), font=ctk.CTkFont(size=9, weight="bold"), text_color=WARNING).pack(side="left", padx=(8, 0))
 
             status_lbl = ctk.CTkLabel(title_row, text="...", font=ctk.CTkFont(size=11, weight="bold"), text_color=MUTED)
             status_lbl.pack(side="left", padx=(10, 0))
@@ -568,6 +602,8 @@ class WindowsMcpHubApp(ctk.CTk):
             ctk.CTkButton(btns, text="Remove", width=70, height=30, fg_color=CARD_ALT, hover_color=DANGER_HOVER, command=lambda c=client: self._on_remove_client(c)).pack(side="left", padx=3)
             if client.is_custom:
                 ctk.CTkButton(btns, text="✕", width=32, height=30, fg_color=CARD_ALT, hover_color=DANGER_HOVER, command=lambda c=client: self._on_delete_custom_client(c)).pack(side="left", padx=3)
+
+        self._refresh_clients()
 
     # ------------------------------------------------------------------ Server Page
     def _build_server_page(self) -> ctk.CTkFrame:
@@ -746,7 +782,8 @@ class WindowsMcpHubApp(ctk.CTk):
         self.snippet_client_menu.set(self.clients[0].name)
         self.snippet_client_menu.pack(side="left")
 
-        ctk.CTkButton(top, text="Copy JSON", width=96, height=30, fg_color=ACCENT, hover_color=ACCENT_HOVER, command=self._on_copy_snippet).pack(side="right", padx=(6, 0))
+        self.btn_copy_snippet = ctk.CTkButton(top, text="Copy JSON", width=102, height=30, fg_color=ACCENT, hover_color=ACCENT_HOVER, command=self._on_copy_snippet)
+        self.btn_copy_snippet.pack(side="right", padx=(6, 0))
         ctk.CTkButton(top, text="Copy CLI Cmd", width=106, height=30, fg_color=CARD_ALT, hover_color=BORDER, command=self._on_copy_cli).pack(side="right")
 
         self.snippet_box = ctk.CTkTextbox(
@@ -1121,6 +1158,9 @@ class WindowsMcpHubApp(ctk.CTk):
         name = self.snippet_client_menu.get()
         client = next((c for c in self.clients if c.name == name), self.clients[0])
         snippet = generate_snippet_json(client, self.settings)
+        if hasattr(self, "btn_copy_snippet"):
+            label = "Copy TOML" if client.format == "toml" else ("Copy YAML" if client.format == "yaml" else "Copy JSON")
+            self.btn_copy_snippet.configure(text=label)
         self.snippet_box.configure(state="normal")
         self.snippet_box.delete("1.0", "end")
         self.snippet_box.insert("1.0", snippet)
