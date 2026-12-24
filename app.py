@@ -193,6 +193,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self.log_queue: "queue.Queue[str]" = queue.Queue()
         self._preview_ctk_img: Optional[ctk.CTkImage] = None
         self._sync_job: Optional[str] = None
+        self._server_running_args: Optional[List[str]] = None
 
         self._client_status_labels: Dict[str, ctk.CTkLabel] = {}
         self._tool_vars: Dict[str, ctk.BooleanVar] = {}
@@ -852,7 +853,7 @@ class WindowsMcpHubApp(ctk.CTk):
             opt_card,
             text="Show glowing overlay & pause when I move mouse/type (--control; OFF = fluent mode)",
             variable=self.control_var,
-            command=self._save_safety_settings,
+            command=lambda: self._save_safety_settings(trigger_sync=True),
         ).pack(anchor="w", padx=16, pady=(12, 6))
 
         self.auto_sync_var = ctk.BooleanVar(value=self.settings.auto_sync)
@@ -860,7 +861,7 @@ class WindowsMcpHubApp(ctk.CTk):
             opt_card,
             text="Auto-sync changes to all configured AI clients & restart running HTTP server",
             variable=self.auto_sync_var,
-            command=self._save_safety_settings,
+            command=lambda: self._save_safety_settings(trigger_sync=True),
         ).pack(anchor="w", padx=16, pady=(0, 8))
 
         row = ctk.CTkFrame(opt_card, fg_color="transparent")
@@ -1065,6 +1066,17 @@ class WindowsMcpHubApp(ctk.CTk):
         else:
             do_snap()
 
+    def _set_server_ui_state(self, running: bool) -> None:
+        if running:
+            self.server_badge.configure(text=f"HTTP Server: {self.settings.host}:{self.settings.port}", text_color=SUCCESS)
+            self.btn_start_server.configure(state="disabled")
+            self.btn_stop_server.configure(state="normal")
+        else:
+            self.server_badge.configure(text="HTTP Server: Stopped", text_color=MUTED)
+            self.btn_start_server.configure(state="normal")
+            self.btn_stop_server.configure(state="disabled")
+        self._refresh_dashboard_cards()
+
     def _poll_logs(self) -> None:
         try:
             while True:
@@ -1075,11 +1087,9 @@ class WindowsMcpHubApp(ctk.CTk):
         if self.server_proc and self.server_proc.poll() is not None:
             code = self.server_proc.returncode
             self.server_proc = None
+            self._server_running_args = None
             self._append_log(f"\n[server exited with code {code}]\n")
-            self.server_badge.configure(text="HTTP Server: Stopped", text_color=MUTED)
-            self.btn_start_server.configure(state="normal")
-            self.btn_stop_server.configure(state="disabled")
-            self._refresh_dashboard_cards()
+            self._set_server_ui_state(False)
         if self.tunnel_proc and self.tunnel_proc.poll() is not None:
             code = self.tunnel_proc.returncode
             self.tunnel_proc = None
@@ -1120,7 +1130,7 @@ class WindowsMcpHubApp(ctk.CTk):
         else:
             self._set_status(f"Applied '{meta['label']}' preset. Click Sync to apply.", SUCCESS)
 
-    def _save_safety_settings(self) -> None:
+    def _save_safety_settings(self, trigger_sync: bool = True) -> None:
         self.settings.control_enabled = bool(self.control_var.get())
         self.settings.auto_sync = bool(self.auto_sync_var.get())
         self.settings.control_policy = self.policy_menu.get()
@@ -1133,7 +1143,7 @@ class WindowsMcpHubApp(ctk.CTk):
         save_settings(self.settings)
         self._update_snippet()
         self._refresh_dashboard_cards()
-        if self.settings.auto_sync:
+        if trigger_sync and self.settings.auto_sync:
             self._schedule_auto_sync("Safety/tools updated")
 
     def _schedule_auto_sync(self, reason: str) -> None:
@@ -1157,13 +1167,22 @@ class WindowsMcpHubApp(ctk.CTk):
         self._refresh_clients()
         self._refresh_dashboard_cards()
 
-        # Seamless HTTP server reload if currently running
+        # Only restart the HTTP server if its effective serve args actually changed
+        from mcp_hub_core import build_serve_args
+        desired_args = build_serve_args(self.settings, force_transport="streamable-http")
         restarted = False
-        if self.server_proc is not None and self.server_proc.poll() is None:
+        if (
+            self.server_proc is not None
+            and self.server_proc.poll() is None
+            and self._server_running_args is not None
+            and desired_args != self._server_running_args
+        ):
             stop_process_tree(self.server_proc)
             self.server_proc = None
+            self._server_running_args = None
+            self._set_server_ui_state(False)
             self._append_log(f"\n--- Auto-restarting HTTP server ({reason}) ---\n")
-            self.after(450, self._on_start_server)
+            self.after(500, self._on_start_server)
             restarted = True
 
         suffix = " • HTTP server restarting" if restarted else ""
@@ -1182,7 +1201,7 @@ class WindowsMcpHubApp(ctk.CTk):
         save_settings(self.settings)
 
     def _on_install_client(self, client: ClientTarget) -> None:
-        self._save_safety_settings()
+        self._save_safety_settings(trigger_sync=False)
         self._sync_server_fields()
         ok, msg = install_to_client(client, self.settings)
         self._refresh_clients()
@@ -1198,7 +1217,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self._set_status(msg, SUCCESS if ok else DANGER)
 
     def _on_sync_configured(self) -> None:
-        self._save_safety_settings()
+        self._save_safety_settings(trigger_sync=False)
         self._sync_server_fields()
         count = 0
         for client in self.clients:
@@ -1211,7 +1230,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self._set_status(f"Synced settings to {count} configured client(s).", SUCCESS)
 
     def _on_install_all_detected(self) -> None:
-        self._save_safety_settings()
+        self._save_safety_settings(trigger_sync=False)
         self._sync_server_fields()
         count = 0
         for client in self.clients:
@@ -1323,19 +1342,19 @@ class WindowsMcpHubApp(ctk.CTk):
     def _on_start_server(self) -> None:
         if self.server_proc is not None and self.server_proc.poll() is None:
             return
-        self._save_safety_settings()
+        self._save_safety_settings(trigger_sync=False)
         self._sync_server_fields()
+        from mcp_hub_core import build_serve_args
+        self._server_running_args = build_serve_args(self.settings, force_transport="streamable-http")
         try:
             self.server_proc = start_http_server(self.settings)
         except Exception as exc:
+            self._server_running_args = None
             messagebox.showerror(APP_NAME, f"Failed to start server:\n{exc}")
             return
 
-        self.server_badge.configure(text=f"HTTP Server: {self.settings.host}:{self.settings.port}", text_color=SUCCESS)
-        self.btn_start_server.configure(state="disabled")
-        self.btn_stop_server.configure(state="normal")
+        self._set_server_ui_state(True)
         self._append_log(f"\n--- Starting HTTP server at http://{self.settings.host}:{self.settings.port}/mcp ---\n")
-        self._refresh_dashboard_cards()
 
         def reader(proc: subprocess.Popen) -> None:
             if proc.stdout:
@@ -1348,6 +1367,9 @@ class WindowsMcpHubApp(ctk.CTk):
         if self.server_proc is not None:
             self._append_log("\n--- Stopping HTTP server... ---\n")
             stop_process_tree(self.server_proc)
+            self.server_proc = None
+            self._server_running_args = None
+            self._set_server_ui_state(False)
 
     def _on_copy_endpoint(self) -> None:
         self._sync_server_fields()
@@ -1398,7 +1420,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self._set_status("Copied JSON config snippet.", SUCCESS)
 
     def _on_copy_cli(self) -> None:
-        self._save_safety_settings()
+        self._save_safety_settings(trigger_sync=False)
         self._sync_server_fields()
         cmd = generate_cli_command(self.settings)
         self.clipboard_clear()

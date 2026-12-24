@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.4.0-10B981)
+![Version](https://img.shields.io/badge/version-2.4.1-10B981)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-click installer** for [`windows-mcp`](https://github.com/CursorTouch/Windows-MCP) — making it effortless to give AI desktop and CLI agents visual + mouse/keyboard control on Windows.
