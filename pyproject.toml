@@ -1,11 +1,19 @@
 [project]
 name = "windows-mcp-hub"
-version = "2.4.1"
-description = "Installable GUI manager, visual previewer, and one-click AI client installer for Windows-MCP"
+version = "3.0.0"
+description = "Installable GUI manager, Skydive-style real-time visual/voice desktop co-pilot, and one-click AI client installer for Windows-MCP"
 requires-python = ">=3.11"
 dependencies = [
     "customtkinter>=5.2.2",
     "pillow>=10.0.0",
+    "mss>=10.0.0",
+    "pyautogui>=0.9.54",
+    "pynput>=1.7.7",
+    "PyQt6>=6.7.0",
+    "websockets>=13.0",
+    "sounddevice>=0.5.0",
+    "numpy>=1.26.0",
+    "python-dotenv>=1.0.1",
 ]
 
 [project.optional-dependencies]

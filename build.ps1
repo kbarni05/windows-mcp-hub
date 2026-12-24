@@ -1,4 +1,4 @@
-# Build Windows-MCP Hub v2.0 into a standalone Windows GUI executable (.exe)
+# Build Windows-MCP Hub v3.0 (with Skydive Co-Pilot) into a standalone Windows GUI executable (.exe)
 $ErrorActionPreference = "Stop"
 
 $ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -25,7 +25,7 @@ if (-not $uv) {
 
 Write-Host "[1/4] Creating virtual environment & installing dependencies..." -ForegroundColor Cyan
 & $uv venv .venv --allow-existing
-& $uv pip install --python .venv\Scripts\python.exe customtkinter pillow pyinstaller
+& $uv pip install --python .venv\Scripts\python.exe -r requirements.txt pyinstaller
 
 Write-Host "[2/4] Generating multi-size app icon..." -ForegroundColor Cyan
 & .venv\Scripts\python.exe generate_icon.py
@@ -41,6 +41,14 @@ Write-Host "[3/4] Building standalone Windows-MCP-Hub.exe with PyInstaller..." -
     --add-data "assets\app_icon.ico;assets" `
     --collect-all customtkinter `
     --hidden-import mcp_hub_core `
+    --hidden-import copilot `
+    --hidden-import copilot.main `
+    --hidden-import copilot.capture `
+    --hidden-import copilot.overlay `
+    --hidden-import copilot.controller `
+    --hidden-import copilot.agent `
+    --hidden-import pynput.keyboard._win32 `
+    --hidden-import pynput.mouse._win32 `
     app.py
 
 Write-Host "[4/4] Done!" -ForegroundColor Green

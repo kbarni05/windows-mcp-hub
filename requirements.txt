@@ -1,0 +1,11 @@
+# Windows-MCP Hub + Skydive-style Real-Time Desktop Co-Pilot
+customtkinter>=5.2.2
+pillow>=10.0.0
+mss>=10.0.0
+pyautogui>=0.9.54
+pynput>=1.7.7
+PyQt6>=6.7.0
+websockets>=13.0
+sounddevice>=0.5.0
+numpy>=1.26.0
+python-dotenv>=1.0.1

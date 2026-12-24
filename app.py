@@ -41,12 +41,15 @@ from mcp_hub_core import (
     install_to_client,
     install_uv_windows,
     is_client_configured,
+    load_copilot_keys,
     load_settings,
     open_path_in_os,
     remove_from_client,
     run_scheduled_task_cmd,
     run_warm_cache,
+    save_copilot_keys,
     save_settings,
+    start_copilot_process,
     start_http_server,
     start_tunnel_process,
     stop_process_tree,
@@ -189,8 +192,11 @@ class WindowsMcpHubApp(ctk.CTk):
         self.clients: List[ClientTarget] = get_client_targets(self.settings)
         self.server_proc: Optional[subprocess.Popen] = None
         self.tunnel_proc: Optional[subprocess.Popen] = None
+        self.copilot_proc: Optional[subprocess.Popen] = None
         self.tunnel_url: str = ""
+        self.copilot_keys: Dict[str, str] = load_copilot_keys()
         self.log_queue: "queue.Queue[str]" = queue.Queue()
+        self.copilot_log_queue: "queue.Queue[str]" = queue.Queue()
         self._preview_ctk_img: Optional[ctk.CTkImage] = None
         self._sync_job: Optional[str] = None
         self._server_running_args: Optional[List[str]] = None
@@ -234,6 +240,7 @@ class WindowsMcpHubApp(ctk.CTk):
 
         nav_items = [
             ("dashboard", "Dashboard & Preview"),
+            ("copilot", "Co-Pilot (Skydive)"),
             ("clients", "AI Clients"),
             ("webai", "Web AI Bridge"),
             ("server", "Server & Logs"),
@@ -276,7 +283,15 @@ class WindowsMcpHubApp(ctk.CTk):
             font=ctk.CTkFont(size=11),
             text_color=MUTED,
         )
-        self.server_badge.pack(anchor="w", padx=12, pady=(0, 10))
+        self.server_badge.pack(anchor="w", padx=12, pady=(0, 2))
+
+        self.copilot_badge = ctk.CTkLabel(
+            env_card,
+            text="Co-Pilot: Stopped",
+            font=ctk.CTkFont(size=11),
+            text_color=MUTED,
+        )
+        self.copilot_badge.pack(anchor="w", padx=12, pady=(0, 10))
 
         self.btn_setup_env = ctk.CTkButton(
             env_card,
@@ -296,6 +311,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self.content.grid_columnconfigure(0, weight=1)
 
         self._pages["dashboard"] = self._build_dashboard_page()
+        self._pages["copilot"] = self._build_copilot_page()
         self._pages["clients"] = self._build_clients_page()
         self._pages["webai"] = self._build_webai_page()
         self._pages["server"] = self._build_server_page()
@@ -483,6 +499,15 @@ class WindowsMcpHubApp(ctk.CTk):
             fg_color="#7C3AED",
             hover_color="#6D28D9",
             command=lambda: self._show_page("webai"),
+        ).pack(fill="x", padx=16, pady=(0, 8))
+
+        ctk.CTkButton(
+            qa_card,
+            text="Open Skydive Co-Pilot (Voice + Overlay)",
+            height=34,
+            fg_color="#0EA5E9",
+            hover_color="#0284C7",
+            command=lambda: self._show_page("copilot"),
         ).pack(fill="x", padx=16, pady=(0, 14))
 
         disp_card = ctk.CTkFrame(right, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
@@ -498,6 +523,130 @@ class WindowsMcpHubApp(ctk.CTk):
             height=110,
         )
         self.displays_box.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+        return page
+
+    # ------------------------------------------------------------------ Co-Pilot (Skydive) Page
+    def _build_copilot_page(self) -> ctk.CTkFrame:
+        page = ctk.CTkFrame(self.content, fg_color="transparent")
+        page.grid_columnconfigure(0, weight=1)
+        page.grid_rowconfigure(3, weight=1)
+
+        ctk.CTkLabel(page, text="Skydive Co-Pilot (Live Screen + Voice + Overlay)", font=ctk.CTkFont(size=23, weight="bold"), text_color=TEXT).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            page,
+            text="Real-time multimodal assistant with transparent click-through PyQt6 guidance, direct OS control, Double-Esc kill-switch & 50px hardware override.",
+            font=ctk.CTkFont(size=12),
+            text_color=MUTED,
+            wraplength=780,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 12))
+
+        cfg = ctk.CTkFrame(page, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
+        cfg.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        cfg.grid_columnconfigure(1, weight=1)
+        cfg.grid_columnconfigure(3, weight=1)
+
+        ctk.CTkLabel(cfg, text="Provider:", text_color=MUTED).grid(row=0, column=0, padx=(16, 6), pady=(12, 6), sticky="w")
+        self.cp_provider_menu = ctk.CTkOptionMenu(
+            cfg,
+            values=["openai", "gemini"],
+            width=130,
+            command=self._on_copilot_provider_change,
+        )
+        self.cp_provider_menu.set(self.settings.copilot_provider)
+        self.cp_provider_menu.grid(row=0, column=1, pady=(12, 6), sticky="w")
+
+        ctk.CTkLabel(cfg, text="Model:", text_color=MUTED).grid(row=0, column=2, padx=(12, 6), pady=(12, 6), sticky="w")
+        self.cp_model_entry = ctk.CTkEntry(cfg, width=250)
+        self.cp_model_entry.insert(0, self.settings.copilot_model)
+        self.cp_model_entry.grid(row=0, column=3, padx=(0, 16), pady=(12, 6), sticky="ew")
+
+        ctk.CTkLabel(cfg, text="API Key:", text_color=MUTED).grid(row=1, column=0, padx=(16, 6), pady=6, sticky="w")
+        key_row = ctk.CTkFrame(cfg, fg_color="transparent")
+        key_row.grid(row=1, column=1, columnspan=3, padx=(0, 16), pady=6, sticky="ew")
+        key_row.grid_columnconfigure(0, weight=1)
+
+        self._cp_key_hidden = True
+        self.cp_key_entry = ctk.CTkEntry(key_row, show="•", placeholder_text="Stored locally in ~/.windows-mcp-hub/copilot.env")
+        active_key = (
+            self.copilot_keys.get("GEMINI_API_KEY", "")
+            if self.settings.copilot_provider == "gemini"
+            else self.copilot_keys.get("OPENAI_API_KEY", "")
+        )
+        if active_key:
+            self.cp_key_entry.insert(0, active_key)
+        self.cp_key_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.btn_cp_reveal = ctk.CTkButton(key_row, text="Show", width=62, height=28, fg_color=CARD_ALT, hover_color=BORDER, command=self._on_toggle_cp_key)
+        self.btn_cp_reveal.grid(row=0, column=1)
+
+        # Tuning row
+        tune = ctk.CTkFrame(cfg, fg_color="transparent")
+        tune.grid(row=2, column=0, columnspan=4, sticky="ew", padx=16, pady=6)
+
+        ctk.CTkLabel(tune, text="Voice:", text_color=MUTED).pack(side="left", padx=(0, 6))
+        self.cp_voice_entry = ctk.CTkEntry(tune, width=90)
+        self.cp_voice_entry.insert(0, self.settings.copilot_voice)
+        self.cp_voice_entry.pack(side="left", padx=(0, 14))
+
+        ctk.CTkLabel(tune, text="FPS:", text_color=MUTED).pack(side="left", padx=(0, 6))
+        self.cp_fps_entry = ctk.CTkEntry(tune, width=54)
+        self.cp_fps_entry.insert(0, str(self.settings.copilot_fps))
+        self.cp_fps_entry.pack(side="left", padx=(0, 14))
+
+        ctk.CTkLabel(tune, text="Width:", text_color=MUTED).pack(side="left", padx=(0, 6))
+        self.cp_width_entry = ctk.CTkEntry(tune, width=64)
+        self.cp_width_entry.insert(0, str(self.settings.copilot_width))
+        self.cp_width_entry.pack(side="left", padx=(0, 14))
+
+        self.cp_audio_var = ctk.BooleanVar(value=self.settings.copilot_audio)
+        ctk.CTkCheckBox(tune, text="Voice I/O", variable=self.cp_audio_var).pack(side="left", padx=(0, 12))
+
+        self.cp_guide_var = ctk.BooleanVar(value=self.settings.copilot_guide_only)
+        ctk.CTkCheckBox(tune, text="Guide-Only", variable=self.cp_guide_var).pack(side="left", padx=(0, 12))
+
+        self.cp_pill_var = ctk.BooleanVar(value=self.settings.copilot_show_pill)
+        ctk.CTkCheckBox(tune, text="Status Pill", variable=self.cp_pill_var).pack(side="left")
+
+        # Action row
+        act = ctk.CTkFrame(cfg, fg_color="transparent")
+        act.grid(row=3, column=0, columnspan=4, sticky="ew", padx=16, pady=(6, 14))
+
+        self.btn_start_cp = ctk.CTkButton(act, text="Start Co-Pilot", height=36, fg_color="#0EA5E9", hover_color="#0284C7", command=self._on_start_copilot)
+        self.btn_start_cp.pack(side="left", padx=(0, 8))
+
+        self.btn_stop_cp = ctk.CTkButton(act, text="Stop", height=36, width=80, fg_color=DANGER, hover_color=DANGER_HOVER, state="disabled", command=self._on_stop_copilot)
+        self.btn_stop_cp.pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(act, text="Test Visual Overlay", height=36, fg_color=CARD_ALT, hover_color=BORDER, command=self._on_test_copilot_overlay).pack(side="left", padx=(0, 14))
+
+        ctk.CTkLabel(
+            act,
+            text="Safety: Double-Esc = Kill-Switch  •  Mouse >50px / Keystroke = 2s Auto-Pause",
+            font=ctk.CTkFont(size=11),
+            text_color=WARNING,
+        ).pack(side="right")
+
+        # Live Co-Pilot Console
+        log_card = ctk.CTkFrame(page, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
+        log_card.grid(row=3, column=0, sticky="nsew")
+        log_card.grid_rowconfigure(1, weight=1)
+        log_card.grid_columnconfigure(0, weight=1)
+
+        lhdr = ctk.CTkFrame(log_card, fg_color="transparent")
+        lhdr.grid(row=0, column=0, sticky="ew", padx=14, pady=(10, 6))
+        ctk.CTkLabel(lhdr, text="Co-Pilot Live Feed (Status / Transcript / Tool Calls)", font=ctk.CTkFont(size=13, weight="bold"), text_color=TEXT).pack(side="left")
+        ctk.CTkButton(lhdr, text="Clear", width=64, height=26, fg_color=CARD_ALT, hover_color=BORDER, command=self._on_clear_cp_logs).pack(side="right")
+
+        self.cp_log_box = ctk.CTkTextbox(
+            log_card,
+            font=ctk.CTkFont(family="Consolas", size=12),
+            fg_color="#0B0E13",
+            text_color="#E5E7EB",
+            corner_radius=8,
+        )
+        self.cp_log_box.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
+        self._append_cp_log("Co-Pilot ready. Click 'Test Visual Overlay' to verify the transparent PyQt6 overlay, or enter an OpenAI/Gemini API key and click 'Start Co-Pilot'.\n")
 
         return page
 
@@ -1098,6 +1247,25 @@ class WindowsMcpHubApp(ctk.CTk):
                 self.tunnel_state_lbl.configure(text="Offline", text_color=MUTED)
                 self.btn_start_tunnel.configure(state="normal")
                 self.btn_stop_tunnel.configure(state="disabled")
+        try:
+            while True:
+                line = self.copilot_log_queue.get_nowait()
+                self._append_cp_log(line)
+                if "[STATUS:" in line:
+                    m = re.search(r"\[STATUS:\s*([A-Z]+)\]", line)
+                    if m:
+                        st = m.group(1).title()
+                        color = SUCCESS if st == "Listening" else (ACCENT if st == "Acting" else (DANGER if st == "Killed" else WARNING))
+                        self.copilot_badge.configure(text=f"Co-Pilot: {st}", text_color=color)
+        except queue.Empty:
+            pass
+        if self.copilot_proc and self.copilot_proc.poll() is not None:
+            code = self.copilot_proc.returncode
+            self.copilot_proc = None
+            self._append_cp_log(f"\n[co-pilot exited with code {code}]\n")
+            self.copilot_badge.configure(text="Co-Pilot: Stopped", text_color=MUTED)
+            self.btn_start_cp.configure(state="normal")
+            self.btn_stop_cp.configure(state="disabled")
         self.after(200, self._poll_logs)
 
     # ------------------------------------------------------------------ Actions
@@ -1577,7 +1745,141 @@ class WindowsMcpHubApp(ctk.CTk):
         self.clipboard_append(header)
         self._set_status("Copied Bearer Authorization header.", SUCCESS)
 
+    # ------------------------------------------------------------------ Co-Pilot Actions
+    def _append_cp_log(self, msg: str) -> None:
+        if not hasattr(self, "cp_log_box"):
+            return
+        self.cp_log_box.configure(state="normal")
+        self.cp_log_box.insert("end", msg)
+        self.cp_log_box.see("end")
+        self.cp_log_box.configure(state="disabled")
+
+    def _on_clear_cp_logs(self) -> None:
+        self.cp_log_box.configure(state="normal")
+        self.cp_log_box.delete("1.0", "end")
+        self.cp_log_box.configure(state="disabled")
+
+    def _on_toggle_cp_key(self) -> None:
+        self._cp_key_hidden = not self._cp_key_hidden
+        self.cp_key_entry.configure(show="•" if self._cp_key_hidden else "")
+        self.btn_cp_reveal.configure(text="Show" if self._cp_key_hidden else "Hide")
+
+    def _on_copilot_provider_change(self, provider: str) -> None:
+        # Save current key under previous provider before switching
+        prev = self.settings.copilot_provider
+        cur_val = self.cp_key_entry.get().strip()
+        if prev == "gemini":
+            self.copilot_keys["GEMINI_API_KEY"] = cur_val
+        else:
+            self.copilot_keys["OPENAI_API_KEY"] = cur_val
+
+        self.settings.copilot_provider = provider
+        if provider == "gemini":
+            self.settings.copilot_model = "gemini-2.5-flash-native-audio-preview-12-2025"
+            self.settings.copilot_voice = "Aoede"
+            new_key = self.copilot_keys.get("GEMINI_API_KEY", "")
+        else:
+            self.settings.copilot_model = "gpt-realtime"
+            self.settings.copilot_voice = "alloy"
+            new_key = self.copilot_keys.get("OPENAI_API_KEY", "")
+
+        self.cp_model_entry.delete(0, "end")
+        self.cp_model_entry.insert(0, self.settings.copilot_model)
+        self.cp_voice_entry.delete(0, "end")
+        self.cp_voice_entry.insert(0, self.settings.copilot_voice)
+        self.cp_key_entry.delete(0, "end")
+        if new_key:
+            self.cp_key_entry.insert(0, new_key)
+        save_settings(self.settings)
+
+    def _sync_copilot_fields(self) -> None:
+        prov = self.cp_provider_menu.get()
+        self.settings.copilot_provider = prov
+        self.settings.copilot_model = self.cp_model_entry.get().strip() or ("gemini-2.5-flash-native-audio-preview-12-2025" if prov == "gemini" else "gpt-realtime")
+        self.settings.copilot_voice = self.cp_voice_entry.get().strip() or ("Aoede" if prov == "gemini" else "alloy")
+        try:
+            self.settings.copilot_fps = max(0.2, min(10.0, float(self.cp_fps_entry.get().strip())))
+        except ValueError:
+            self.settings.copilot_fps = 1.5
+        try:
+            self.settings.copilot_width = max(320, int(self.cp_width_entry.get().strip()))
+        except ValueError:
+            self.settings.copilot_width = 1280
+        self.settings.copilot_audio = bool(self.cp_audio_var.get())
+        self.settings.copilot_guide_only = bool(self.cp_guide_var.get())
+        self.settings.copilot_show_pill = bool(self.cp_pill_var.get())
+        save_settings(self.settings)
+
+        key_val = self.cp_key_entry.get().strip()
+        if prov == "gemini":
+            self.copilot_keys["GEMINI_API_KEY"] = key_val
+        else:
+            self.copilot_keys["OPENAI_API_KEY"] = key_val
+        save_copilot_keys(
+            self.copilot_keys.get("OPENAI_API_KEY", ""),
+            self.copilot_keys.get("GEMINI_API_KEY", ""),
+        )
+
+    def _on_start_copilot(self) -> None:
+        if self.copilot_proc is not None and self.copilot_proc.poll() is None:
+            return
+        self._sync_copilot_fields()
+        try:
+            self.copilot_proc = start_copilot_process(
+                self.settings,
+                self.copilot_keys.get("OPENAI_API_KEY", ""),
+                self.copilot_keys.get("GEMINI_API_KEY", ""),
+                test_overlay=False,
+            )
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Failed to start Co-Pilot:\n{exc}")
+            return
+
+        self.copilot_badge.configure(text="Co-Pilot: Starting...", text_color=WARNING)
+        self.btn_start_cp.configure(state="disabled")
+        self.btn_stop_cp.configure(state="normal")
+        self._append_cp_log(f"\n--- Starting Skydive Co-Pilot ({self.settings.copilot_provider} / {self.settings.copilot_model}) ---\n")
+
+        def reader(proc: subprocess.Popen) -> None:
+            if proc.stdout:
+                for line in proc.stdout:
+                    self.copilot_log_queue.put(line)
+
+        threading.Thread(target=reader, args=(self.copilot_proc,), daemon=True).start()
+
+    def _on_stop_copilot(self) -> None:
+        if self.copilot_proc is not None:
+            self._append_cp_log("\n--- Stopping Co-Pilot... ---\n")
+            stop_process_tree(self.copilot_proc)
+            self.copilot_proc = None
+            self.copilot_badge.configure(text="Co-Pilot: Stopped", text_color=MUTED)
+            self.btn_start_cp.configure(state="normal")
+            self.btn_stop_cp.configure(state="disabled")
+
+    def _on_test_copilot_overlay(self) -> None:
+        self._sync_copilot_fields()
+        self._append_cp_log("\n--- Running 3.5s transparent click-through PyQt6 overlay test ---\n")
+        try:
+            proc = start_copilot_process(
+                self.settings,
+                self.copilot_keys.get("OPENAI_API_KEY", ""),
+                self.copilot_keys.get("GEMINI_API_KEY", ""),
+                test_overlay=True,
+            )
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Overlay test failed:\n{exc}")
+            return
+
+        def reader(p: subprocess.Popen) -> None:
+            if p.stdout:
+                for line in p.stdout:
+                    self.copilot_log_queue.put(line)
+
+        threading.Thread(target=reader, args=(proc,), daemon=True).start()
+
     def _on_close(self) -> None:
+        if self.copilot_proc is not None and self.copilot_proc.poll() is None:
+            stop_process_tree(self.copilot_proc)
         if self.tunnel_proc is not None and self.tunnel_proc.poll() is None:
             stop_process_tree(self.tunnel_proc)
         if self.server_proc is not None and self.server_proc.poll() is None:
@@ -1586,6 +1888,10 @@ class WindowsMcpHubApp(ctk.CTk):
 
 
 def main() -> None:
+    if "--copilot" in sys.argv:
+        sys.argv = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--copilot"]
+        from copilot.main import main as copilot_main
+        raise SystemExit(copilot_main())
     app = WindowsMcpHubApp()
     app.mainloop()
 

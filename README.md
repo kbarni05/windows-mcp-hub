@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.4.1-10B981)
+![Version](https://img.shields.io/badge/version-3.0.0-10B981)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-click installer** for [`windows-mcp`](https://github.com/CursorTouch/Windows-MCP) — making it effortless to give AI desktop and CLI agents visual + mouse/keyboard control on Windows.
@@ -11,6 +11,14 @@ A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-clic
 
 ## Features
 
+- **Skydive Real-Time Co-Pilot (`copilot/` + integrated GUI tab)**
+  - Live primary-monitor screen capture (`mss`, downscaled to ~1280px JPEG) + low-latency PCM16 voice I/O (`sounddevice`) streamed to **OpenAI Realtime API** or **Google Gemini Live API**.
+  - **Transparent Click-Through `PyQt6` Overlay** (`copilot/overlay.py`) drawing animated highlight circles & labels (`draw_overlay`) without stealing focus or blocking mouse clicks, plus a system tray status icon (`Listening` / `Acting` / `Paused` / `Killed`).
+  - **Guide vs. Act Tool Suite:** `draw_overlay`, `click`, `move_mouse`, `type_text`, `press_hotkey`, `scroll`, `yield_control` with Windows DPI-aware `CoordinateMapper`.
+  - **Non-Negotiable Safety & Instant Override (`copilot/controller.py`):**
+    - **Double-Esc global kill-switch:** cancels all queued actions and mutes tool execution instantly.
+    - **Hardware interrupt (`pynput`):** manual mouse movement (`>50px`) or keystrokes pause automated actions for 2 seconds so the user always wins.
+  - Run from the **`Co-Pilot (Skydive)`** tab in the GUI, or standalone via `python -m copilot.main` (copy `.env.example` to `.env`).
 - **Dashboard & Visual Agent Preview**
   - Live KPI cards: configured AI clients, `windows-mcp` runtime cache status, active security profile, and HTTP server state.
   - **Snap Now / Snap (3s)** desktop screenshot preview showing the exact view AI agents receive, plus active window title and multi-monitor display inventory.

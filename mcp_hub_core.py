@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-APP_VERSION = "2.4.1"
+APP_VERSION = "3.0.0"
 
 DEFAULT_EXCLUDED_TOOLS = ["PowerShell", "Registry"]
 
@@ -89,6 +89,7 @@ SECURITY_PRESETS: Dict[str, Dict[str, Any]] = {
 
 CONFIG_STATE_PATH = Path.home() / ".windows-mcp-hub" / "settings.json"
 BACKUP_DIR = Path.home() / ".windows-mcp-hub" / "backups"
+COPILOT_ENV_PATH = Path.home() / ".windows-mcp-hub" / "copilot.env"
 
 
 @dataclass
@@ -299,6 +300,15 @@ class HubSettings:
     language: str = "en"
     auto_sync: bool = True
     tunnel_provider: str = "cloudflare"  # cloudflare | tailscale | ngrok
+    copilot_provider: str = "openai"  # openai | gemini
+    copilot_model: str = "gpt-realtime"
+    copilot_voice: str = "alloy"
+    copilot_fps: float = 1.5
+    copilot_width: int = 1280
+    copilot_quality: int = 70
+    copilot_audio: bool = True
+    copilot_guide_only: bool = False
+    copilot_show_pill: bool = True
     custom_clients: List[dict] = field(default_factory=list)
 
     def ensure_defaults(self) -> None:
@@ -322,6 +332,15 @@ class HubSettings:
             "language": self.language,
             "auto_sync": self.auto_sync,
             "tunnel_provider": self.tunnel_provider,
+            "copilot_provider": self.copilot_provider,
+            "copilot_model": self.copilot_model,
+            "copilot_voice": self.copilot_voice,
+            "copilot_fps": self.copilot_fps,
+            "copilot_width": self.copilot_width,
+            "copilot_quality": self.copilot_quality,
+            "copilot_audio": self.copilot_audio,
+            "copilot_guide_only": self.copilot_guide_only,
+            "copilot_show_pill": self.copilot_show_pill,
             "custom_clients": self.custom_clients,
         }
 
@@ -400,6 +419,15 @@ def load_settings() -> HubSettings:
                 language=raw.get("language", "en"),
                 auto_sync=bool(raw.get("auto_sync", True)),
                 tunnel_provider=str(raw.get("tunnel_provider", "cloudflare")),
+                copilot_provider=str(raw.get("copilot_provider", "openai")),
+                copilot_model=str(raw.get("copilot_model", "gpt-realtime")),
+                copilot_voice=str(raw.get("copilot_voice", "alloy")),
+                copilot_fps=float(raw.get("copilot_fps", 1.5)),
+                copilot_width=int(raw.get("copilot_width", 1280)),
+                copilot_quality=int(raw.get("copilot_quality", 70)),
+                copilot_audio=bool(raw.get("copilot_audio", True)),
+                copilot_guide_only=bool(raw.get("copilot_guide_only", False)),
+                copilot_show_pill=bool(raw.get("copilot_show_pill", True)),
                 custom_clients=list(raw.get("custom_clients", [])),
             )
             s.ensure_defaults()
@@ -437,6 +465,15 @@ def import_profile(source: Path) -> HubSettings:
         language=raw.get("language", "en"),
         auto_sync=bool(raw.get("auto_sync", True)),
         tunnel_provider=str(raw.get("tunnel_provider", "cloudflare")),
+        copilot_provider=str(raw.get("copilot_provider", "openai")),
+        copilot_model=str(raw.get("copilot_model", "gpt-realtime")),
+        copilot_voice=str(raw.get("copilot_voice", "alloy")),
+        copilot_fps=float(raw.get("copilot_fps", 1.5)),
+        copilot_width=int(raw.get("copilot_width", 1280)),
+        copilot_quality=int(raw.get("copilot_quality", 70)),
+        copilot_audio=bool(raw.get("copilot_audio", True)),
+        copilot_guide_only=bool(raw.get("copilot_guide_only", False)),
+        copilot_show_pill=bool(raw.get("copilot_show_pill", True)),
         custom_clients=list(raw.get("custom_clients", [])),
     )
     s.ensure_defaults()
@@ -945,6 +982,77 @@ def extract_tunnel_url(line: str) -> Optional[str]:
     if m:
         return m.group(0).rstrip("/")
     return None
+
+
+def load_copilot_keys() -> Dict[str, str]:
+    keys = {"OPENAI_API_KEY": "", "GEMINI_API_KEY": ""}
+    if COPILOT_ENV_PATH.exists():
+        for line in COPILOT_ENV_PATH.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.strip()
+            if k in keys:
+                keys[k] = v.strip().strip('"').strip("'")
+    return keys
+
+
+def save_copilot_keys(openai_key: str, gemini_key: str) -> None:
+    COPILOT_ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
+    COPILOT_ENV_PATH.write_text(
+        f"OPENAI_API_KEY={openai_key.strip()}\nGEMINI_API_KEY={gemini_key.strip()}\n",
+        encoding="utf-8",
+    )
+
+
+def start_copilot_process(
+    settings: HubSettings,
+    openai_key: str,
+    gemini_key: str,
+    test_overlay: bool = False,
+) -> subprocess.Popen:
+    env = os.environ.copy()
+    env["COPILOT_PROVIDER"] = settings.copilot_provider
+    env["OPENAI_API_KEY"] = openai_key.strip()
+    env["GEMINI_API_KEY"] = gemini_key.strip()
+    if settings.copilot_provider == "gemini":
+        env["GEMINI_LIVE_MODEL"] = settings.copilot_model
+        env["GEMINI_VOICE"] = settings.copilot_voice
+    else:
+        env["OPENAI_REALTIME_MODEL"] = settings.copilot_model
+        env["OPENAI_VOICE"] = settings.copilot_voice
+    env["COPILOT_FPS"] = str(settings.copilot_fps)
+    env["COPILOT_TARGET_WIDTH"] = str(settings.copilot_width)
+    env["COPILOT_JPEG_QUALITY"] = str(settings.copilot_quality)
+    env["COPILOT_AUDIO_ENABLED"] = "true" if settings.copilot_audio else "false"
+    env["COPILOT_GUIDE_ONLY"] = "true" if settings.copilot_guide_only else "false"
+
+    extra_args = ["--provider", settings.copilot_provider]
+    if not settings.copilot_audio:
+        extra_args.append("--no-audio")
+    if settings.copilot_guide_only:
+        extra_args.append("--guide-only")
+    if not settings.copilot_show_pill:
+        extra_args.append("--no-pill")
+    if test_overlay:
+        extra_args.append("--test-overlay")
+
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--copilot"] + extra_args
+    else:
+        cmd = [sys.executable, "-m", "copilot.main"] + extra_args
+
+    creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    return subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+        cwd=str(Path(__file__).parent),
+        creationflags=creationflags,
+    )
 
 
 def open_path_in_os(path: Path) -> None:
