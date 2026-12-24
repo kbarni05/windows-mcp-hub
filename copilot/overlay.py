@@ -106,7 +106,7 @@ class TransparentOverlayWindow(QWidget):
 
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._tick)
-        self._anim_timer.start(33)  # ~30 FPS smooth pulse animation
+        self._anim_timer.start(16)  # ~60 FPS smooth eased animations
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -147,55 +147,72 @@ class TransparentOverlayWindow(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         now = time.perf_counter()
 
-        # Draw active visual guidance callouts
+        # Draw active visual guidance callouts with smooth cubic-eased motion
         for ann in self.annotations:
             remaining = max(0.0, ann.expires_at - now)
             age = max(0.0, now - ann.created_at)
-            alpha_factor = min(1.0, remaining / 0.35) if remaining < 0.35 else min(1.0, age / 0.15)
-            pulse = 1.0 + 0.14 * math.sin(age * 7.5)
-            r = ann.radius * pulse
 
-            # Soft translucent outer glow ring
-            outer_pen = QPen(QColor(59, 130, 246, int(110 * alpha_factor)), 10)
-            painter.setPen(outer_pen)
+            # Smooth ease-out entrance (0.22s) and ease-out exit (0.30s)
+            enter_t = min(1.0, age / 0.22)
+            enter_ease = 1.0 - (1.0 - enter_t) ** 3
+            exit_t = min(1.0, remaining / 0.30) if remaining < 0.30 else 1.0
+            exit_ease = exit_t * exit_t * (3.0 - 2.0 * exit_t)
+            alpha = enter_ease * exit_ease
+
+            # Subtle initial ripple expand + gentle breathing (no jarring bounce)
+            breathe = 1.0 + 0.04 * math.sin(age * 3.8)
+            r = (ann.radius * (0.72 + 0.28 * enter_ease)) * breathe
+
+            # One-shot subtle ripple ring on appear
+            if age < 0.55:
+                rip_t = age / 0.55
+                rip_e = 1.0 - (1.0 - rip_t) ** 3
+                rip_r = ann.radius + 26.0 * rip_e
+                rip_a = int(130 * (1.0 - rip_t))
+                painter.setPen(QPen(QColor(79, 125, 243, rip_a), 2.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(QPointF(ann.x, ann.y), rip_r, rip_r)
+
+            # Soft dark backdrop halo for contrast on bright/white windows
+            painter.setPen(QPen(QColor(11, 13, 17, int(140 * alpha)), 6.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(ann.x, ann.y), r + 4, r + 4)
-
-            # Crisp bright ring
-            ring_pen = QPen(QColor(16, 185, 129, int(245 * alpha_factor)), 3.5)
-            painter.setPen(ring_pen)
             painter.drawEllipse(QPointF(ann.x, ann.y), r, r)
 
-            # Center crosshair dot
+            # Crisp single-accent ring
+            painter.setPen(QPen(QColor(79, 125, 243, int(245 * alpha)), 2.6))
+            painter.drawEllipse(QPointF(ann.x, ann.y), r, r)
+
+            # Subtle center dot
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QBrush(QColor(255, 255, 255, int(230 * alpha_factor))))
-            painter.drawEllipse(QPointF(ann.x, ann.y), 4, 4)
+            painter.setBrush(QBrush(QColor(243, 244, 246, int(230 * alpha))))
+            painter.drawEllipse(QPointF(ann.x, ann.y), 3.2, 3.2)
 
             if ann.label:
-                font = QFont("Segoe UI", 11, QFont.Weight.DemiBold)
+                font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
                 painter.setFont(font)
                 fm = QFontMetrics(font)
-                pad_x, pad_y = 12, 7
+                pad_x, pad_y = 12, 6
                 tw = fm.horizontalAdvance(ann.label)
                 th = fm.height()
                 box_w = tw + pad_x * 2
                 box_h = th + pad_y * 2
 
-                # Place pill above circle unless too close to top edge
+                # Smooth slight upward settle on enter
+                slide = (1.0 - enter_ease) * 6.0
                 bx = ann.x - box_w / 2
-                by = ann.y - r - box_h - 12
+                by = ann.y - r - box_h - 12 + slide
                 if by < 12:
-                    by = ann.y + r + 12
+                    by = ann.y + r + 12 - slide
                 bx = max(12.0, min(self.width() - box_w - 12.0, bx))
 
                 rect = QRectF(bx, by, box_w, box_h)
                 path = QPainterPath()
-                path.addRoundedRect(rect, 9, 9)
-                painter.fillPath(path, QBrush(QColor(15, 18, 26, int(230 * alpha_factor))))
-                painter.setPen(QPen(QColor(16, 185, 129, int(220 * alpha_factor)), 1.5))
+                path.addRoundedRect(rect, 8, 8)
+                painter.fillPath(path, QBrush(QColor(17, 20, 28, int(235 * alpha))))
+                painter.setPen(QPen(QColor(45, 53, 72, int(230 * alpha)), 1.0))
                 painter.drawPath(path)
 
-                painter.setPen(QColor(248, 250, 252, int(250 * alpha_factor)))
+                painter.setPen(QColor(243, 244, 246, int(245 * alpha)))
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, ann.label)
 
         # Compact non-intrusive top-right status pill

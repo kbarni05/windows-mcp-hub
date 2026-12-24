@@ -1,6 +1,6 @@
 [project]
 name = "windows-mcp-hub"
-version = "3.0.0"
+version = "3.1.0"
 description = "Installable GUI manager, Skydive-style real-time visual/voice desktop co-pilot, and one-click AI client installer for Windows-MCP"
 requires-python = ">=3.11"
 dependencies = [

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
 DEFAULT_EXCLUDED_TOOLS = ["PowerShell", "Registry"]
 
