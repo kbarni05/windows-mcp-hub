@@ -32,6 +32,7 @@ from mcp_hub_core import (
     get_active_window_title,
     get_client_targets,
     get_client_transport,
+    get_effective_summary,
     get_monitors_summary,
     import_profile,
     install_to_client,
@@ -184,6 +185,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self.server_proc: Optional[subprocess.Popen] = None
         self.log_queue: "queue.Queue[str]" = queue.Queue()
         self._preview_ctk_img: Optional[ctk.CTkImage] = None
+        self._sync_job: Optional[str] = None
 
         self._client_status_labels: Dict[str, ctk.CTkLabel] = {}
         self._tool_vars: Dict[str, ctk.BooleanVar] = {}
@@ -331,6 +333,14 @@ class WindowsMcpHubApp(ctk.CTk):
 
         self.dash_status = ctk.CTkLabel(hdr, text="Ready.", font=ctk.CTkFont(size=12), text_color=MUTED)
         self.dash_status.grid(row=0, column=1, rowspan=2, sticky="e")
+
+        self.dash_mode_banner = ctk.CTkLabel(
+            hdr,
+            text="",
+            font=ctk.CTkFont(family="Consolas", size=11),
+            text_color=ACCENT,
+        )
+        self.dash_mode_banner.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         # KPI cards row
         kpi_row = ctk.CTkFrame(page, fg_color="transparent")
@@ -714,7 +724,15 @@ class WindowsMcpHubApp(ctk.CTk):
             text="Show glowing overlay & pause when I move mouse/type (--control; OFF = fluent mode)",
             variable=self.control_var,
             command=self._save_safety_settings,
-        ).pack(anchor="w", padx=16, pady=(12, 8))
+        ).pack(anchor="w", padx=16, pady=(12, 6))
+
+        self.auto_sync_var = ctk.BooleanVar(value=self.settings.auto_sync)
+        ctk.CTkSwitch(
+            opt_card,
+            text="Auto-sync changes to all configured AI clients & restart running HTTP server",
+            variable=self.auto_sync_var,
+            command=self._save_safety_settings,
+        ).pack(anchor="w", padx=16, pady=(0, 8))
 
         row = ctk.CTkFrame(opt_card, fg_color="transparent")
         row.pack(anchor="w", padx=16, pady=(0, 12))
@@ -886,6 +904,9 @@ class WindowsMcpHubApp(ctk.CTk):
             self.kpi_server_sub.configure(text=f"Transport: {self.settings.transport}")
             self.dash_btn_server.configure(text="Start Local HTTP Server", fg_color=SUCCESS, hover_color=SUCCESS_HOVER)
 
+        if hasattr(self, "dash_mode_banner"):
+            self.dash_mode_banner.configure(text=get_effective_summary(self.settings))
+
     def _refresh_displays(self) -> None:
         mons = get_monitors_summary()
         self.displays_box.configure(state="normal")
@@ -938,7 +959,10 @@ class WindowsMcpHubApp(ctk.CTk):
         save_settings(self.settings)
         self._update_snippet()
         self._refresh_dashboard_cards()
-        self._set_status(f"Transport set to {value}. Re-click Install to update clients.")
+        if self.settings.auto_sync:
+            self._schedule_auto_sync(f"Transport → {value}")
+        else:
+            self._set_status(f"Transport set to {value}. Click Sync to Configured AIs to apply.")
 
     def _apply_preset(self, preset_id: str) -> None:
         meta = SECURITY_PRESETS[preset_id]
@@ -947,7 +971,6 @@ class WindowsMcpHubApp(ctk.CTk):
         self.settings.control_policy = str(meta["control_policy"])
         save_settings(self.settings)
 
-        # Sync UI widgets
         self.control_var.set(self.settings.control_enabled)
         self.policy_menu.set(self.settings.control_policy)
         for name, var in self._tool_vars.items():
@@ -955,10 +978,14 @@ class WindowsMcpHubApp(ctk.CTk):
 
         self._update_snippet()
         self._refresh_dashboard_cards()
-        self._set_status(f"Applied '{meta['label']}' preset. Re-click Install on clients to apply.", SUCCESS)
+        if self.settings.auto_sync:
+            self._schedule_auto_sync(f"Preset '{meta['label']}'")
+        else:
+            self._set_status(f"Applied '{meta['label']}' preset. Click Sync to apply.", SUCCESS)
 
     def _save_safety_settings(self) -> None:
         self.settings.control_enabled = bool(self.control_var.get())
+        self.settings.auto_sync = bool(self.auto_sync_var.get())
         self.settings.control_policy = self.policy_menu.get()
         self.settings.language = self.lang_menu.get()
         try:
@@ -969,6 +996,44 @@ class WindowsMcpHubApp(ctk.CTk):
         save_settings(self.settings)
         self._update_snippet()
         self._refresh_dashboard_cards()
+        if self.settings.auto_sync:
+            self._schedule_auto_sync("Safety/tools updated")
+
+    def _schedule_auto_sync(self, reason: str) -> None:
+        if self._sync_job is not None:
+            try:
+                self.after_cancel(self._sync_job)
+            except Exception:
+                pass
+        self._sync_job = self.after(350, lambda: self._run_auto_sync(reason))
+
+    def _run_auto_sync(self, reason: str) -> None:
+        self._sync_job = None
+        if not self.settings.auto_sync:
+            return
+        count = 0
+        for client in self.clients:
+            if is_client_configured(client):
+                ok, _ = install_to_client(client, self.settings)
+                if ok:
+                    count += 1
+        self._refresh_clients()
+        self._refresh_dashboard_cards()
+
+        # Seamless HTTP server reload if currently running
+        restarted = False
+        if self.server_proc is not None and self.server_proc.poll() is None:
+            stop_process_tree(self.server_proc)
+            self.server_proc = None
+            self._append_log(f"\n--- Auto-restarting HTTP server ({reason}) ---\n")
+            self.after(450, self._on_start_server)
+            restarted = True
+
+        suffix = " • HTTP server restarting" if restarted else ""
+        if count > 0:
+            self._set_status(f"{reason} • Auto-synced {count} client(s){suffix}. Reload MCP in client to apply.", SUCCESS)
+        else:
+            self._set_status(f"{reason} • Saved{suffix}.", SUCCESS)
 
     def _sync_server_fields(self) -> None:
         self.settings.host = self.host_entry.get().strip() or "127.0.0.1"
@@ -1225,6 +1290,7 @@ class WindowsMcpHubApp(ctk.CTk):
             self.settings = import_profile(Path(path))
             self.transport_seg.set(self.settings.transport)
             self.control_var.set(self.settings.control_enabled)
+            self.auto_sync_var.set(self.settings.auto_sync)
             self.policy_menu.set(self.settings.control_policy)
             self.lang_menu.set(self.settings.language)
             self.idle_entry.delete(0, "end")

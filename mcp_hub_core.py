@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 DEFAULT_EXCLUDED_TOOLS = ["PowerShell", "Registry"]
 
@@ -297,6 +297,7 @@ class HubSettings:
     control_idle_timeout: float = 2.0
     exclude_tools: List[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_TOOLS))
     language: str = "en"
+    auto_sync: bool = True
     custom_clients: List[dict] = field(default_factory=list)
 
     def ensure_defaults(self) -> None:
@@ -318,6 +319,7 @@ class HubSettings:
             "control_idle_timeout": self.control_idle_timeout,
             "exclude_tools": self.exclude_tools,
             "language": self.language,
+            "auto_sync": self.auto_sync,
             "custom_clients": self.custom_clients,
         }
 
@@ -394,6 +396,7 @@ def load_settings() -> HubSettings:
                 control_idle_timeout=float(raw.get("control_idle_timeout", 2.0)),
                 exclude_tools=list(raw.get("exclude_tools", DEFAULT_EXCLUDED_TOOLS)),
                 language=raw.get("language", "en"),
+                auto_sync=bool(raw.get("auto_sync", True)),
                 custom_clients=list(raw.get("custom_clients", [])),
             )
             s.ensure_defaults()
@@ -429,6 +432,7 @@ def import_profile(source: Path) -> HubSettings:
         control_idle_timeout=float(raw.get("control_idle_timeout", 10.0)),
         exclude_tools=list(raw.get("exclude_tools", DEFAULT_EXCLUDED_TOOLS)),
         language=raw.get("language", "en"),
+        auto_sync=bool(raw.get("auto_sync", True)),
         custom_clients=list(raw.get("custom_clients", [])),
     )
     s.ensure_defaults()
@@ -847,6 +851,13 @@ def run_scheduled_task_cmd(uvx_path: str, action: str) -> subprocess.Popen:
         text=True,
         creationflags=creationflags,
     )
+
+
+def get_effective_summary(settings: HubSettings) -> str:
+    mode = "Protected (--control)" if settings.control_enabled else "Fluent (--no-control)"
+    blocked = f"Blocked: {', '.join(settings.exclude_tools)}" if settings.exclude_tools else "All tools ON"
+    sync = "Auto-sync ON" if settings.auto_sync else "Manual sync"
+    return f"{mode}  •  {settings.transport}  •  {sync}  •  {blocked}"
 
 
 def open_path_in_os(path: Path) -> None:

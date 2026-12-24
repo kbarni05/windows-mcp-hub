@@ -1,4 +1,4 @@
-# Install/Upgrade Windows-MCP Hub v2.0 to %LOCALAPPDATA%\Programs\Windows-MCP-Hub
+# Install/Upgrade Windows-MCP Hub to %LOCALAPPDATA%\Programs\Windows-MCP-Hub
 # and create Start Menu + Desktop shortcuts (no Administrator rights required).
 $ErrorActionPreference = "Stop"
 
@@ -32,7 +32,7 @@ $StartMenuShortcut = $WshShell.CreateShortcut((Join-Path $StartMenuDir "Windows-
 $StartMenuShortcut.TargetPath = $TargetExe
 $StartMenuShortcut.WorkingDirectory = $InstallDir
 $StartMenuShortcut.IconLocation = "$TargetExe,0"
-$StartMenuShortcut.Description = "GUI Manager & Visual AI Inspector for Windows-MCP (v2.0)"
+$StartMenuShortcut.Description = "GUI Manager & Visual AI Inspector for Windows-MCP"
 $StartMenuShortcut.Save()
 
 # Desktop shortcut
@@ -40,10 +40,10 @@ $DesktopShortcut = $WshShell.CreateShortcut((Join-Path ([Environment]::GetFolder
 $DesktopShortcut.TargetPath = $TargetExe
 $DesktopShortcut.WorkingDirectory = $InstallDir
 $DesktopShortcut.IconLocation = "$TargetExe,0"
-$DesktopShortcut.Description = "GUI Manager & Visual AI Inspector for Windows-MCP (v2.0)"
+$DesktopShortcut.Description = "GUI Manager & Visual AI Inspector for Windows-MCP"
 $DesktopShortcut.Save()
 
-Write-Host "Installed v2.0 successfully!" -ForegroundColor Green
+Write-Host "Installed Windows-MCP Hub successfully!" -ForegroundColor Green
 Write-Host "  App:        $TargetExe"
 Write-Host "  Start Menu: Windows-MCP Hub"
 Write-Host "  Desktop:    Windows-MCP Hub"
