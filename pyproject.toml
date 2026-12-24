@@ -1,0 +1,14 @@
+[project]
+name = "windows-mcp-hub"
+version = "2.0.0"
+description = "Installable GUI manager, visual previewer, and one-click AI client installer for Windows-MCP"
+requires-python = ">=3.11"
+dependencies = [
+    "customtkinter>=5.2.2",
+    "pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+build = [
+    "pyinstaller>=6.10.0",
+]
