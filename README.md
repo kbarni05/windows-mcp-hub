@@ -2,7 +2,7 @@
 
 ![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.1.0-10B981)
+![Version](https://img.shields.io/badge/version-2.2.0-10B981)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-click installer** for [`windows-mcp`](https://github.com/CursorTouch/Windows-MCP) — making it effortless to give AI desktop and CLI agents visual + mouse/keyboard control on Windows.
@@ -25,7 +25,7 @@ A modern, dark-mode **Windows GUI manager, visual screen previewer, and one-clic
     - **Visual Only (Safest)** — screen, UI tree, mouse & keyboard only (no files, processes, clipboard, shell, or registry).
     - **Balanced (Recommended)** — visual + apps/files/clipboard, with `PowerShell` & `Registry` blocked.
     - **Full Power** — all tools enabled.
-  - Toggle `--control` on-screen indicator and auto-yield on mouse/keyboard movement, policy (`relaxed` / `balanced` / `strict`), idle timeout, and UI language.
+  - **Fluent mode ON by default (`--no-control`)** — no glowing border overlay and no 10-second mouse-move pause! Toggle `--control` back on anytime in **Safety & Tools**, plus click **Sync to Configured AIs** to push changes to all configured clients at once.
 - **Local HTTP Server, Autostart & Logs**
   - Switch between `stdio` and `streamable-http` (with auto-generated Bearer auth key).
   - Start/stop the local HTTP server directly from the GUI with live console output, clean process-tree shutdown, **Copy URL**, **Copy curl**, **Save/Clear Logs**, and Windows login task install/uninstall.

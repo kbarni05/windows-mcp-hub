@@ -711,7 +711,7 @@ class WindowsMcpHubApp(ctk.CTk):
         self.control_var = ctk.BooleanVar(value=self.settings.control_enabled)
         ctk.CTkSwitch(
             opt_card,
-            text="Enable on-screen control indicator & auto-yield on mouse/keyboard move (--control)",
+            text="Show glowing overlay & pause when I move mouse/type (--control; OFF = fluent mode)",
             variable=self.control_var,
             command=self._save_safety_settings,
         ).pack(anchor="w", padx=16, pady=(12, 8))
@@ -732,7 +732,17 @@ class WindowsMcpHubApp(ctk.CTk):
         ctk.CTkLabel(row, text="Language:", text_color=MUTED).pack(side="left", padx=(0, 6))
         self.lang_menu = ctk.CTkOptionMenu(row, values=["en", "auto", "hu", "de", "es", "fr", "zh-CN"], width=95, command=lambda _: self._save_safety_settings())
         self.lang_menu.set(self.settings.language)
-        self.lang_menu.pack(side="left")
+        self.lang_menu.pack(side="left", padx=(0, 18))
+
+        ctk.CTkButton(
+            row,
+            text="Sync to Configured AIs",
+            height=28,
+            width=164,
+            fg_color=ACCENT,
+            hover_color=ACCENT_HOVER,
+            command=self._on_sync_configured,
+        ).pack(side="left")
 
         tools_card = ctk.CTkFrame(page, fg_color=CARD_BG, corner_radius=12, border_width=1, border_color=BORDER)
         tools_card.grid(row=3, column=0, sticky="nsew")
@@ -984,6 +994,19 @@ class WindowsMcpHubApp(ctk.CTk):
         self._refresh_clients()
         self._refresh_dashboard_cards()
         self._set_status(msg, SUCCESS if ok else DANGER)
+
+    def _on_sync_configured(self) -> None:
+        self._save_safety_settings()
+        self._sync_server_fields()
+        count = 0
+        for client in self.clients:
+            if is_client_configured(client):
+                ok, _ = install_to_client(client, self.settings)
+                if ok:
+                    count += 1
+        self._refresh_clients()
+        self._refresh_dashboard_cards()
+        self._set_status(f"Synced settings to {count} configured client(s).", SUCCESS)
 
     def _on_install_all_detected(self) -> None:
         self._save_safety_settings()

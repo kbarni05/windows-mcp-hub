@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 DEFAULT_EXCLUDED_TOOLS = ["PowerShell", "Registry"]
 
@@ -68,22 +68,22 @@ SECURITY_PRESETS: Dict[str, Dict[str, Any]] = {
             "Scrape",
             "Notification",
         ],
-        "control_enabled": True,
+        "control_enabled": False,
         "control_policy": "strict",
     },
     "balanced": {
         "label": "Balanced (Recommended)",
-        "description": "Full visual control + apps/files/clipboard, but blocks PowerShell & Registry.",
+        "description": "Full visual control + apps/files/clipboard, blocks PowerShell & Registry. Fluent mode (no overlay).",
         "exclude_tools": ["PowerShell", "Registry"],
-        "control_enabled": True,
+        "control_enabled": False,
         "control_policy": "relaxed",
     },
     "full": {
         "label": "Full Power",
-        "description": "All tools enabled including PowerShell and Registry. Use only with trusted agents.",
+        "description": "All tools enabled including PowerShell and Registry. Fluent mode (no overlay).",
         "exclude_tools": [],
-        "control_enabled": True,
-        "control_policy": "balanced",
+        "control_enabled": False,
+        "control_policy": "relaxed",
     },
 }
 
@@ -292,9 +292,9 @@ class HubSettings:
     host: str = "127.0.0.1"
     port: int = 8000
     auth_key: str = ""
-    control_enabled: bool = True
+    control_enabled: bool = False
     control_policy: str = "relaxed"  # relaxed | balanced | strict
-    control_idle_timeout: float = 10.0
+    control_idle_timeout: float = 2.0
     exclude_tools: List[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_TOOLS))
     language: str = "en"
     custom_clients: List[dict] = field(default_factory=list)
@@ -389,9 +389,9 @@ def load_settings() -> HubSettings:
                 host=raw.get("host", "127.0.0.1"),
                 port=int(raw.get("port", 8000)),
                 auth_key=raw.get("auth_key", ""),
-                control_enabled=bool(raw.get("control_enabled", True)),
+                control_enabled=bool(raw.get("control_enabled", False)),
                 control_policy=raw.get("control_policy", "relaxed"),
-                control_idle_timeout=float(raw.get("control_idle_timeout", 10.0)),
+                control_idle_timeout=float(raw.get("control_idle_timeout", 2.0)),
                 exclude_tools=list(raw.get("exclude_tools", DEFAULT_EXCLUDED_TOOLS)),
                 language=raw.get("language", "en"),
                 custom_clients=list(raw.get("custom_clients", [])),
